@@ -1,0 +1,41 @@
+/* Fade the horizontal logo in before revealing the library. */
+.splash {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--cr-bg-frame);
+  pointer-events: none;
+}
+
+.splash[data-play] {
+  animation: splash-out 380ms var(--cr-ease-out) 930ms forwards;
+}
+
+.splash-logo {
+  width: min(55vw, 420px);
+  height: auto;
+  opacity: 0;
+}
+
+.splash[data-play] .splash-logo {
+  animation: splash-logo-in 520ms var(--cr-ease-out) 60ms forwards;
+}
+
+@keyframes splash-logo-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes splash-out {
+  to {
+    opacity: 0;
+  }
+}

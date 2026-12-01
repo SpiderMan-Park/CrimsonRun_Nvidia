@@ -1,0 +1,32 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "include-v-in-tag": true,
+  "include-component-in-tag": false,
+  "bump-minor-pre-major": true,
+  "pull-request-title-pattern": "chore: release ${version}",
+  "packages": {
+    ".": {
+      "package-name": "crimsonrun",
+      "initial-version": "0.1.0",
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        { "type": "toml", "path": "Cargo.toml", "jsonpath": "$.workspace.package.version" },
+        { "type": "json", "path": "package.json", "jsonpath": "$.version" }
+      ]
+    }
+  },
+  "changelog-sections": [
+    { "type": "feat", "section": "功能" },
+    { "type": "fix", "section": "修复" },
+    { "type": "perf", "section": "性能" },
+    { "type": "refactor", "section": "重构" },
+    { "type": "docs", "section": "文档" },
+    { "type": "revert", "section": "回退" },
+    { "type": "build", "section": "构建", "hidden": true },
+    { "type": "ci", "section": "CI", "hidden": true },
+    { "type": "test", "section": "测试", "hidden": true },
+    { "type": "style", "section": "样式", "hidden": true },
+    { "type": "chore", "section": "维护", "hidden": true }
+  ]
+}

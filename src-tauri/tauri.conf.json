@@ -1,0 +1,67 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "CrimsonRun",
+  "identifier": "app.crimsonrun.launcher",
+  "build": {
+    "beforeDevCommand": "bun run dev:web",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "bun run build:web",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "CrimsonRun",
+        "width": 1320,
+        "height": 820,
+        "minWidth": 1320,
+        "minHeight": 820,
+        "maxWidth": 1320,
+        "maxHeight": 820,
+        "center": true,
+        "decorations": false,
+        "shadow": true,
+        "resizable": false,
+        "maximizable": false,
+        "visible": false,
+        "backgroundColor": "#0d0d0d"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src ipc: http://ipc.localhost",
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": false,
+    "publisher": "CrimsonRun",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
+    "resources": { "../LICENSE": "LICENSE" },
+    "category": "Game",
+    "shortDescription": "本地游戏启动器",
+    "longDescription": "在一个游戏库中管理本地游戏，检查文件、记录游玩时长并备份存档。",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "crimsonrun"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,339 @@
+.shell[data-crimson] {
+  --cr-sidebar: 128px;
+}
+
+.shell[data-crimson][data-rail-folded] {
+  --cr-sidebar: 60px;
+}
+
+.crimson-rail {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 0;
+  padding: 12px 9px 10px;
+}
+
+.crimson-rail-main,
+.crimson-rail-footer {
+  display: grid;
+  gap: 4px;
+}
+
+.crimson-rail-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 39px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cr-text-muted);
+  font-size: var(--cr-text-sm);
+  text-align: start;
+  white-space: nowrap;
+}
+
+.crimson-rail-item:hover {
+  background: var(--cr-hover);
+  color: var(--cr-text-primary);
+}
+
+.crimson-rail-item[aria-current="page"] {
+  background: var(--cr-accent-soft);
+  border-color: var(--cr-border);
+  color: var(--cr-accent-text);
+  font-weight: 660;
+}
+
+.crimson-rail-item svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+}
+
+.crimson-rail-toggle {
+  width: 39px;
+  justify-self: start;
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.shell[data-rail-folded] .crimson-rail-toggle {
+  width: 100%;
+}
+
+.shell[data-rail-folded] .crimson-rail-item {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.shell[data-rail-folded] .crimson-rail-item span {
+  display: none;
+}
+
+.crimson-tool {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  max-width: 1116px;
+  min-width: 0;
+  margin-inline: auto;
+  padding: clamp(22px, 3.1vw, 42px);
+}
+
+.crimson-tool-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 3px;
+}
+
+.crimson-tool-heading h1 {
+  margin: 0;
+  font-size: var(--cr-text-3xl);
+  line-height: 1.12;
+  letter-spacing: -0.045em;
+}
+
+.crimson-tool .select-control {
+  min-height: 34px;
+}
+
+.crimson-tool-empty {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.crimson-tool-empty {
+  color: var(--cr-text-muted);
+}
+
+.crimson-tool-empty p {
+  margin: 0;
+}
+
+.crimson-tool .panel-header-inline {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.crimson-cache-output > summary {
+  width: fit-content;
+  margin-block: 9px 5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.crimson-live-log {
+  max-height: 17rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  margin: var(--cr-space-2) 0 0;
+  padding: var(--cr-space-2-5) var(--cr-space-3);
+  border: 1px solid var(--cr-border-strong);
+  border-radius: var(--cr-radius-md);
+  background: var(--cr-bg-sunken);
+  color: var(--cr-text-secondary);
+  font-family: var(--cr-font-mono);
+  font-size: var(--cr-text-xs);
+  line-height: 1.6;
+}
+
+.crimson-run-state {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  margin-top: 11px;
+}
+
+.crimson-run-state strong {
+  font-size: var(--cr-text-lg);
+  font-weight: 680;
+}
+
+.crimson-run-state span {
+  color: var(--cr-text-muted);
+  font-size: var(--cr-text-sm);
+}
+
+.crimson-run-state code {
+  color: var(--cr-warning);
+}
+
+.crimson-run-error {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--cr-danger-soft);
+  color: var(--cr-text-secondary);
+}
+
+.crimson-run-error p {
+  margin: 0 0 4px;
+  font-size: var(--cr-text-xs);
+  color: var(--cr-danger-text);
+}
+
+.crimson-run-error code {
+  font-size: var(--cr-text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.crimson-metrics-wrap {
+  overflow: auto;
+  margin-top: 8px;
+}
+
+.crimson-metrics {
+  width: 100%;
+  min-width: 420px;
+  border-collapse: collapse;
+  font-size: var(--cr-text-sm);
+}
+
+.crimson-metrics th,
+.crimson-metrics td {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--cr-border);
+  text-align: start;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.crimson-metrics th {
+  color: var(--cr-text-muted);
+  font-weight: 520;
+}
+
+.crimson-metrics td {
+  color: var(--cr-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.crimson-metric-note {
+  margin-top: 10px;
+}
+
+.crimson-keyboard {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.crimson-key-controls {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.crimson-key-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  padding-inline: 10px;
+  border: 1px solid var(--cr-border-strong);
+  border-radius: 7px;
+  background: var(--cr-bg-sunken);
+  color: var(--cr-text-muted);
+}
+
+.crimson-key-search:focus-within {
+  border-color: var(--cr-accent-text);
+}
+
+.crimson-key-search svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+}
+
+.crimson-key-search input {
+  width: 100%;
+  height: 34px;
+  min-width: 0;
+  background: none;
+  border: 0;
+  outline: none;
+  color: var(--cr-text-primary);
+  font: inherit;
+}
+
+.crimson-key-source {
+  margin: 0;
+  padding: 0 2px 3px;
+  color: var(--cr-text-muted);
+  font-size: var(--cr-text-xs);
+}
+
+.crimson-key-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.crimson-key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 9px 2px;
+  min-height: 44px;
+  border-top: 1px solid var(--cr-border);
+}
+
+.crimson-key-row strong {
+  font-weight: 560;
+}
+
+.crimson-key-hint,
+.crimson-key-empty {
+  color: var(--cr-text-muted);
+  font-size: var(--cr-text-xs);
+}
+
+.crimson-key-hint {
+  display: block;
+  margin-top: 4px;
+}
+
+.crimson-key-empty {
+  padding: 14px 2px;
+}
+
+.crimson-keycaps {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.crimson-keycaps kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 25px;
+  padding: 1px 6px;
+  border: 1px solid #0e0e0e;
+  border-radius: 5px;
+  background: #f2f2f2;
+  color: #141414;
+  font: 650 var(--cr-text-xs) var(--cr-font-sans);
+  white-space: nowrap;
+}

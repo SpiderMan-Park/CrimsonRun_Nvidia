@@ -1,0 +1,4 @@
+#!/bin/sh
+# Check engine files even when Git runs this hook from the launcher workspace.
+cd "$(dirname "$0")/.." || exit 1
+exec cargo xtask policy --staged

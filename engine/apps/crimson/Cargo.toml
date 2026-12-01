@@ -1,0 +1,36 @@
+[package]
+name = "crimson"
+description = "Command-line front end: inspect, census, convert, run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+crimson-core.workspace = true
+crimson-pe.workspace = true
+crimson-loader.workspace = true
+crimson-hle.workspace = true
+crimson-shader = { workspace = true, features = ["host"] }
+crimson-game.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+memchr.workspace = true
+clap.workspace = true
+walkdir.workspace = true
+tracing = { workspace = true, optional = true }
+
+[features]
+# Debug-level logs and the debugging switches (frame capture, stack dumps,
+# the host debug layer, scripted keys). Off in a plain release build.
+diagnostics = [
+    "crimson-core/diagnostics",
+    "crimson-hle/diagnostics",
+    "crimson-loader/diagnostics",
+    "crimson-shader/diagnostics",
+    "dep:tracing",
+]
+
+[lints]
+workspace = true

@@ -1,0 +1,562 @@
+.crimson-page {
+  position: relative;
+  isolation: isolate;
+  min-height: 100%;
+}
+
+.crimson-backdrop {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: calc(100dvh - var(--cr-titlebar) - var(--cr-space-2));
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 90% 4%, var(--cr-accent-soft), transparent 62%),
+    var(--cr-bg-canvas);
+}
+
+.crimson-backdrop-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 40%;
+}
+
+.crimson-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background:
+    linear-gradient(90deg, rgb(15 12 21 / 78%), rgb(15 12 21 / 48%) 60%, rgb(15 12 21 / 32%)),
+    linear-gradient(180deg, rgb(13 13 13 / 20%), transparent 32%, rgb(13 13 13 / 76%));
+  transition: opacity var(--cr-duration-slow) var(--cr-ease-out);
+}
+
+.crimson-backdrop:has(.crimson-backdrop-image[data-ready])::after {
+  opacity: 1;
+}
+
+.crimson-launch {
+  max-width: 1240px;
+  margin-inline: auto;
+  padding: clamp(22px, 3vw, 44px);
+}
+
+.crimson-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: clamp(214px, 36vh, 350px);
+  padding: 16px 0 21px;
+}
+
+.crimson-backdrop:has(.crimson-backdrop-image[data-ready]) + .crimson-launch .crimson-hero-copy {
+  text-shadow: 0 1px 12px rgb(0 0 0 / 75%);
+}
+
+.crimson-backdrop:has(.crimson-backdrop-image[data-ready]) + .crimson-launch .crimson-section {
+  background: color-mix(in srgb, var(--cr-bg-sunken) 79%, transparent);
+  border-color: var(--cr-glass-border);
+  backdrop-filter: blur(14px);
+}
+
+.crimson-engine-label {
+  margin: 0 0 7px;
+  color: var(--cr-accent-text);
+  font-size: var(--cr-text-sm);
+  font-weight: 650;
+}
+
+.crimson-hero h1 {
+  margin: 0;
+  font-size: clamp(32px, 3.8vw, 54px);
+  line-height: 1.05;
+  letter-spacing: -0.055em;
+  font-weight: 720;
+  text-wrap: balance;
+}
+
+.crimson-active-plan {
+  margin: 8px 0 0;
+  color: var(--cr-text-secondary);
+  font-size: var(--cr-text-sm);
+  font-weight: 620;
+  text-shadow: 0 1px 10px rgb(0 0 0 / 75%);
+}
+
+.crimson-recover {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-top: 7px;
+}
+
+.crimson-recover span {
+  color: var(--cr-text-muted);
+  font-size: var(--cr-text-xs);
+}
+
+.crimson-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.crimson-hero-actions .play-btn {
+  justify-content: center;
+  min-width: 154px;
+}
+
+.crimson-running {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--cr-success);
+  white-space: nowrap;
+  margin-right: 8px;
+}
+
+.crimson-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 8px 0 0 2px;
+  color: var(--cr-warning);
+  font-size: var(--cr-text-xs);
+  overflow-wrap: anywhere;
+}
+
+.crimson-alert svg {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+}
+
+.crimson-hardware-notice {
+  gap: var(--cr-space-2-5);
+  margin: 0;
+  padding: var(--cr-space-2-5) var(--cr-space-3);
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-radius: var(--cr-radius-md);
+  background: color-mix(in srgb, var(--cr-bg-sunken) 94%, transparent);
+}
+
+.crimson-hardware-notice[data-blocked] {
+  color: var(--cr-danger-text);
+}
+
+.crimson-hardware-notice svg {
+  margin-top: 2px;
+}
+
+.crimson-hardware-notice strong {
+  font-size: var(--cr-text-sm);
+  font-weight: var(--cr-weight-semibold);
+}
+
+.crimson-hardware-notice p {
+  margin-top: 2px;
+  color: var(--cr-text-secondary);
+}
+
+.crimson-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr);
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.crimson-section {
+  min-width: 0;
+  padding: 15px 16px;
+  background: var(--cr-bg-surface);
+  border: 1px solid var(--cr-border);
+  border-radius: 10px;
+  box-shadow: var(--cr-shadow-card);
+}
+
+.crimson-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 26px;
+  margin-bottom: 10px;
+}
+
+.crimson-switch {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--cr-border);
+  border-radius: 8px;
+  background: var(--cr-bg-sunken);
+}
+
+.crimson-switch label {
+  position: relative;
+  min-width: 0;
+}
+
+.crimson-switch input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.crimson-switch span {
+  display: block;
+  padding: 6px 4px;
+  border-radius: 5px;
+  color: var(--cr-text-secondary);
+  text-align: center;
+  font-size: var(--cr-text-xs);
+  font-weight: 550;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.crimson-switch label:hover span {
+  background: var(--cr-hover);
+}
+
+.crimson-switch input:checked + span {
+  background: var(--cr-accent-soft);
+  color: var(--cr-accent-text);
+}
+
+.crimson-switch input:focus-visible + span {
+  outline: 2px solid var(--cr-accent-text);
+  outline-offset: -1px;
+}
+
+.crimson-switch input:disabled + span {
+  color: var(--cr-text-dim);
+  cursor: default;
+}
+
+.crimson-recommendation {
+  margin-top: 13px;
+}
+
+.crimson-preset-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+}
+
+.crimson-preset-line strong {
+  font-size: var(--cr-text-md);
+  font-weight: 660;
+}
+
+.crimson-preset-line > span {
+  color: var(--cr-accent-text);
+  font-size: var(--cr-text-xs);
+}
+
+.crimson-recommendation p,
+.crimson-empty-note {
+  margin: 4px 0 0;
+  color: var(--cr-text-muted);
+  font-size: var(--cr-text-xs);
+  line-height: 1.55;
+}
+
+.crimson-empty-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.crimson-profile-specs,
+.crimson-hardware {
+  margin: 11px 0 0;
+}
+
+.crimson-profile-specs > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding-block: 6px;
+  border-top: 1px solid var(--cr-border-strong);
+  font-size: var(--cr-text-xs);
+}
+
+.crimson-profile-specs dt,
+.crimson-hardware dt {
+  color: var(--cr-text-muted);
+}
+
+.crimson-profile-specs dd,
+.crimson-hardware dd {
+  margin: 0;
+  color: var(--cr-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.crimson-runtime-note {
+  margin-top: 9px;
+  color: var(--cr-text-secondary);
+  font-size: var(--cr-text-xs);
+}
+
+.crimson-hardware dt svg {
+  width: 13px;
+  height: 13px;
+}
+
+.crimson-hardware > div {
+  display: grid;
+  grid-template-columns: minmax(68px, auto) minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 9px;
+  row-gap: 2px;
+  padding-block: 9px;
+  border-top: 1px solid var(--cr-border-strong);
+  font-size: var(--cr-text-xs);
+}
+
+.crimson-hardware dt {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.crimson-hardware dd:not(.crimson-hardware-detail) {
+  font-weight: 590;
+}
+
+.crimson-hardware .crimson-hardware-detail {
+  grid-column: 2;
+  color: var(--cr-text-muted);
+}
+
+
+.crimson-installation {
+  display: flex;
+  background: color-mix(in srgb, var(--cr-bg-sunken) 91%, transparent);
+  border: 1px solid var(--cr-glass-border);
+  border-radius: 10px;
+  margin-top: 14px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 11px 14px;
+}
+
+.crimson-installation-directory {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.crimson-installation-directory > svg {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  color: var(--cr-accent-text);
+}
+
+.crimson-installation-directory > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  font-size: var(--cr-text-sm);
+}
+
+.crimson-installation-directory span {
+  color: var(--cr-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crimson-installation-actions,
+.crimson-save-history-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.crimson-installation-actions {
+  flex-wrap: wrap;
+}
+
+.crimson-installation-actions > .icon-btn {
+  flex-shrink: 0;
+}
+
+.crimson-startup {
+  display: grid;
+  gap: var(--cr-space-3);
+}
+
+.crimson-save-history-head {
+  justify-content: space-between;
+}
+
+.crimson-startup .progress {
+  margin: 0;
+}
+
+.crimson-startup-steps {
+  display: grid;
+  gap: var(--cr-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.crimson-startup-steps li {
+  display: flex;
+  align-items: center;
+  min-height: var(--cr-control-md);
+  gap: var(--cr-space-2-5);
+  padding: var(--cr-space-1) var(--cr-space-3);
+  border-radius: var(--cr-radius-md);
+  color: var(--cr-text-muted);
+  font-size: var(--cr-text-sm);
+}
+
+.crimson-startup-steps li[data-step="active"] {
+  background: var(--cr-accent-soft);
+  color: var(--cr-text-primary);
+  font-weight: var(--cr-weight-semibold);
+}
+
+.crimson-startup-steps li[data-step="done"] {
+  color: var(--cr-text-secondary);
+}
+
+.crimson-startup-dot {
+  display: grid;
+  flex: 0 0 14px;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+}
+
+.crimson-startup-steps li:not([data-step]) .crimson-startup-dot::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--cr-text-dim);
+}
+
+.crimson-startup-dot svg {
+  width: 14px;
+  height: 14px;
+  color: var(--cr-success);
+}
+
+.crimson-startup-dot .spinner {
+  color: var(--cr-accent-text);
+}
+
+.crimson-startup-note,
+.crimson-startup-error {
+  margin: 0;
+  font-size: var(--cr-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.crimson-startup-note {
+  color: var(--cr-text-secondary);
+}
+
+.crimson-startup-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cr-space-2);
+  padding: var(--cr-space-3);
+  border-radius: var(--cr-radius-md);
+  background: var(--cr-danger-soft);
+  color: var(--cr-text-primary);
+}
+
+.crimson-startup-error svg {
+  width: var(--cr-icon-md);
+  height: var(--cr-icon-md);
+  margin-block-start: 1px;
+  color: var(--cr-danger-text);
+}
+
+.crimson-save-history-head h3 {
+  font-size: var(--cr-text-md);
+}
+
+.crimson-files-dialog .panel-files {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+@media (max-width: 900px) {
+  .crimson-hero {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .crimson-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.crimson-switch[data-custom] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.crimson-launch-options .dialog-body {
+  gap: var(--cr-space-3);
+}
+
+.crimson-launch-option-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0 var(--cr-space-3) var(--cr-space-1);
+  border: 1px solid var(--cr-border);
+  border-radius: 10px;
+  background: var(--cr-bg-sunken);
+}
+
+.crimson-launch-option-group legend {
+  padding: 0 var(--cr-space-2);
+  color: var(--cr-text-secondary);
+  font-size: var(--cr-text-xs);
+  font-weight: var(--cr-weight-semibold);
+}
+
+.crimson-launch-option-group .setting-row,
+.crimson-launch-option-group .switch-field {
+  padding-block: var(--cr-space-2);
+}
+
+.crimson-launch-option-group .select-control {
+  width: min(185px, 48%);
+  min-height: 30px;
+}
+
+.crimson-launch-option-note {
+  margin: 0 0 var(--cr-space-2);
+  color: var(--cr-text-muted);
+  font-size: var(--cr-text-xs);
+}
+
+.crimson-launch-options .crimson-alert {
+  margin: 0;
+}

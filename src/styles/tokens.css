@@ -1,0 +1,156 @@
+/*
+ * CrimsonRun design tokens.
+ *
+ * The palette, type scale, radii and motion follow Burn's design language: neutral near-black
+ * surfaces, hairline borders, a light action colour and one blue accent. Every palette colour
+ * comes from this file; component styles only add translucent shades of white and black.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces, from the window frame up. */
+  --cr-bg-frame: #0d0d0d;
+  --cr-bg-canvas: #1a1a1a;
+  --cr-bg-sunken: #141414;
+  --cr-bg-surface: #212121;
+  --cr-bg-raised: #242424;
+  --cr-bg-control: #212121;
+  --cr-bg-control-hover: #2a2a2a;
+  --cr-bg-control-active: #303030;
+  --cr-bg-overlay: rgba(0, 0, 0, 0.56);
+  --cr-hover: rgba(255, 255, 255, 0.06);
+  --cr-pressed: rgba(255, 255, 255, 0.09);
+
+  /* Frosted controls that sit on top of artwork. */
+  --cr-glass: rgba(20, 20, 20, 0.46);
+  --cr-glass-hover: rgba(40, 40, 40, 0.62);
+  --cr-glass-border: rgba(255, 255, 255, 0.12);
+  --cr-glass-highlight: rgba(255, 255, 255, 0.1);
+
+  --cr-border: rgba(255, 255, 255, 0.05);
+  --cr-border-strong: rgba(255, 255, 255, 0.08);
+  --cr-border-focus: #979797;
+  --cr-ring: rgba(255, 255, 255, 0.1);
+
+  /* Text. */
+  --cr-text-primary: #ffffff;
+  --cr-text-secondary: #dcdcdc;
+  --cr-text-muted: #979797;
+  --cr-text-dim: #6a6a6a;
+  --cr-text-placeholder: #7a7a7a;
+  --cr-text-on-light: #141414;
+
+  /* The single most important action in a context uses the light surface. */
+  --cr-action: #f0f0f0;
+  --cr-action-hover: #ffffff;
+  --cr-action-text: #141414;
+
+  --cr-accent: #007cf7;
+  --cr-accent-hover: #1f8fff;
+  --cr-accent-text: #42a0ff;
+  --cr-accent-soft: rgba(0, 124, 247, 0.16);
+
+  /* Play: Burn's blue action button. */
+  --cr-play: #007cf7;
+  --cr-play-hover: #1f8fff;
+  --cr-play-text: #ffffff;
+
+  --cr-success: #31cf76;
+  --cr-success-soft: rgba(49, 207, 118, 0.12);
+  --cr-warning: #ff9412;
+  --cr-warning-soft: rgba(255, 148, 18, 0.12);
+  --cr-danger: #fd2f3b;
+  --cr-danger-text: #ff6069;
+  --cr-danger-soft: rgba(253, 47, 59, 0.14);
+  --cr-danger-soft-hover: rgba(253, 47, 59, 0.24);
+  --cr-info: #74b9ff;
+  --cr-info-soft: rgba(116, 185, 255, 0.14);
+  --cr-window-close: #c42b1c;
+
+  /* Burn's spectrum wash, used for generated artwork and the logo glow. */
+  --cr-wash-mint: #6fffc4;
+  --cr-wash-blue: #6db8ff;
+  --cr-wash-violet: #bb66ff;
+  --cr-wash-pink: #ff66c0;
+  --cr-wash-amber: #ffb875;
+
+  --cr-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset;
+  --cr-shadow-raised: 0 4px 14px rgba(0, 0, 0, 0.2);
+  --cr-shadow-menu: 0 8px 22px rgba(0, 0, 0, 0.28);
+  --cr-shadow-dialog: 0 8px 28px rgba(0, 0, 0, 0.3), 0 0 0 1px var(--cr-ring);
+  --cr-shadow-play: 0 1px 0 rgba(255, 255, 255, 0.16) inset, 0 2px 6px rgba(0, 0, 0, 0.18);
+  --cr-scrim-hero: linear-gradient(180deg, rgba(26, 26, 26, 0) 35%, rgba(26, 26, 26, 0.72) 72%, #1a1a1a 100%);
+  --cr-scrim-side: linear-gradient(90deg, rgba(13, 13, 13, 0.72) 0%, rgba(13, 13, 13, 0.32) 42%, rgba(13, 13, 13, 0) 70%);
+  --cr-scrim-cover: linear-gradient(180deg, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0.78) 100%);
+
+  /* Type. */
+  --cr-font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  --cr-font-mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+  --cr-text-xs: 12px;
+  --cr-text-sm: 13px;
+  --cr-text-md: 14px;
+  --cr-text-lg: 15px;
+  --cr-text-xl: 16px;
+  --cr-text-2xl: 18px;
+  --cr-text-3xl: 24px;
+  --cr-text-display: 32px;
+  --cr-text-hero: clamp(36px, 4.4vw, 56px);
+  --cr-weight-regular: 400;
+  --cr-weight-medium: 500;
+  --cr-weight-semibold: 600;
+  --cr-weight-bold: 700;
+  --cr-tracking-tight: -0.01em;
+  --cr-tracking-display: -0.025em;
+  --cr-tracking-caps: 0.06em;
+
+  /* Space and size. */
+  --cr-space-0-5: 2px;
+  --cr-space-1: 4px;
+  --cr-space-1-5: 6px;
+  --cr-space-2: 8px;
+  --cr-space-2-5: 10px;
+  --cr-space-3: 12px;
+  --cr-space-4: 16px;
+  --cr-space-5: 20px;
+  --cr-space-6: 24px;
+  --cr-space-8: 32px;
+  --cr-space-10: 40px;
+  --cr-space-12: 48px;
+
+  --cr-control-xs: 24px;
+  --cr-control-sm: 28px;
+  --cr-control-md: 32px;
+  --cr-control-lg: 36px;
+  --cr-control-xl: 40px;
+  --cr-control-play: 48px;
+
+  --cr-radius-xs: 4px;
+  --cr-radius-sm: 6px;
+  --cr-radius-md: 8px;
+  --cr-radius-lg: 12px;
+  --cr-radius-card: 14px;
+  --cr-radius-xl: 20px;
+  --cr-radius-modal: 24px;
+  --cr-radius-pill: 999px;
+
+  --cr-icon-xs: 12px;
+  --cr-icon-sm: 14px;
+  --cr-icon-md: 16px;
+  --cr-icon-lg: 20px;
+
+  --cr-titlebar: 40px;
+  --cr-sidebar: 264px;
+
+  /* Motion: short, eased out, and off when the user asks for less. */
+  --cr-duration-fast: 120ms;
+  --cr-duration-normal: 160ms;
+  --cr-duration-slow: 240ms;
+  --cr-duration-hero: 520ms;
+  --cr-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --cr-ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --cr-ease-panel: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --cr-layer-menu: 40;
+  --cr-layer-dialog: 100;
+  --cr-layer-toast: 120;
+}

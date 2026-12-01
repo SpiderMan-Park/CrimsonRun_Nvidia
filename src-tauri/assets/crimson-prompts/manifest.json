@@ -1,0 +1,15 @@
+{
+  "title_sha256": "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993",
+  "overlays": [
+    {
+      "size": 481544304,
+      "base_sha256": "e5af629ef458bb7be55cae3dc890c69613c8028060ac765d54a4ccd73991640c",
+      "installed_sha256": "67b8773964f1e1b674fc98f7cf292f5ab6efe9b6b72c42c97a20eab9192de198"
+    },
+    {
+      "size": 222976,
+      "base_sha256": "3e64d01e062ed55d290aaf3a7b9694d562a8591cf461e638dd135d388d4b5e5c",
+      "installed_sha256": "733719edc9097ed81c526be22c3e5306848401645dd15640e556cde8ffc95722"
+    }
+  ]
+}

@@ -1,0 +1,204 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+html {
+  /* No elastic over-scroll: the window never pulls past its content. */
+  overscroll-behavior: none;
+  font-family: var(--cr-font-sans);
+  font-size: var(--cr-text-md);
+  line-height: 1.45;
+  color: var(--cr-text-primary);
+  background: var(--cr-bg-frame);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
+
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--cr-bg-frame);
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+input,
+textarea,
+.mono,
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: default;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+h1,
+h2,
+h3,
+p,
+dl,
+dd,
+ul {
+  margin: 0;
+  padding: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+* {
+  overscroll-behavior: none;
+}
+
+img {
+  display: block;
+}
+
+svg {
+  flex: 0 0 auto;
+}
+
+kbd {
+  font-family: var(--cr-font-sans);
+}
+
+::selection {
+  background: var(--cr-accent-soft);
+}
+
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--cr-border-focus);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: var(--cr-radius-pill);
+  background: rgba(255, 255, 255, 0.1) padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.18) padding-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.mono {
+  font-family: var(--cr-font-mono);
+  font-size: 0.93em;
+  letter-spacing: 0;
+}
+
+.muted {
+  color: var(--cr-text-muted);
+}
+
+.fade-image {
+  opacity: 0;
+  transition: opacity var(--cr-duration-slow) var(--cr-ease-out);
+}
+
+.fade-image[data-ready] {
+  opacity: 1;
+}
+
+.page-enter {
+  animation: page-enter var(--cr-duration-slow) var(--cr-ease-panel) both;
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+    filter: blur(2px);
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spinner {
+  animation: spin 0.8s linear infinite;
+}
+
+/* Reduced motion: from the system, or from CrimsonRun's own setting. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+  .spinner {
+    animation: spin 0.8s linear infinite !important;
+  }
+}
+
+:root[data-reduce-motion] *,
+:root[data-reduce-motion] *::before,
+:root[data-reduce-motion] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}
+
+:root[data-reduce-motion] .spinner {
+  animation: spin 0.8s linear infinite !important;
+}
+
+/* Visible to screen readers only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

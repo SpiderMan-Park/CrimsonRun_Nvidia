@@ -1,0 +1,42 @@
+# Build output
+/target/
+/dist/
+/src-tauri/gen/
+
+# Dependencies
+node_modules/
+
+# Editors and OS
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local files that must never be committed
+*.key
+*.key.pub
+.env
+.env.*
+*.log
+
+# Local tooling
+.claude/
+CLAUDE.local.md
+
+# Internal docs (kept locally, not published; docs/images stays tracked for the README)
+docs/*.md
+
+# Generated local installer inputs
+/src-tauri/assets/crimson-portable/engine.deflate
+/src-tauri/assets/crimson-prompts/*.xor
+/src-tauri/assets/nvidia-streamline-*.bin
+*.seed
+*.exe
+*.dll
+*.pdb
+*.rpf
+*.ttpf
+__pycache__/

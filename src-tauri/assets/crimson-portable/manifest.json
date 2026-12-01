@@ -1,0 +1,39 @@
+{
+  "engine": {
+    "name": "Crimson.exe",
+    "size": 18193408,
+    "sha256": "ebbbb21bf1ed6ccba30f0567de6b18b61f8c45ca9e17dd322f8e69ad60af47a0"
+  },
+  "legacy_engine": {
+    "name": "Scarlett-RTX5060.exe",
+    "size": 17938432,
+    "sha256": "e9fcea9731e53e2af138f6bfcae8318add043f17996f3ff4c1d193a21c284aed"
+  },
+  "bindings": {
+    "name": "bindings.ini",
+    "size": 283,
+    "sha256": "0598fc55f361352cc404aa353dcc23618d093a23f4b2e37ef459089a0dad4595"
+  },
+  "previous_engines": [
+    {
+      "size": 18359808,
+      "sha256": "80ccbf1e1ad1eb7af9f0503fe98ec44e55df649484081a338f1157d11e1b4035"
+    },
+    {
+      "size": 18359808,
+      "sha256": "01365a98d266e33fcd742be724e2b8875299f3ed1ada167e071837740694dc46"
+    },
+    {
+      "size": 18365440,
+      "sha256": "28f23055f50fdaf59e4563eee5eb5a4fb17bf45d149f49b2b179ce511e687b7d"
+    },
+    {
+      "size": 18373120,
+      "sha256": "41746227ee635c3eba9e71e099ca666fc73e984ed3896a7a4dae0c7aeb5ba295"
+    },
+    {
+      "size": 18402304,
+      "sha256": "c78f9bee448eab4a5e4180db754bf415a839721cc53d52a030b9fb84631308ed"
+    }
+  ]
+}

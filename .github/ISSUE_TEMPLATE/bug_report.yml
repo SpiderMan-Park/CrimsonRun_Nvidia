@@ -1,0 +1,52 @@
+name: 问题反馈
+description: 反馈 CrimsonRun 中遇到的问题。
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 请先查找是否已有相同问题。
+  - type: textarea
+    id: what
+    attributes:
+      label: 问题描述
+      description: 说明你做了什么、预期结果和实际结果。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 添加游戏
+        2. 点击「启动」
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: CrimsonRun 版本
+      description: 可在「设置 → 关于」找到版本号。
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS
+        - Linux
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: |
+        Windows 日志位于 `%LOCALAPPDATA%\app.crimsonrun.launcher\logs`。
+        macOS 日志位于 `~/Library/Logs/app.crimsonrun.launcher`。
+        Linux 日志位于数据目录下的 `app.crimsonrun.launcher/logs`。
+        请粘贴相关日志，并先删除个人信息。
+      render: text
