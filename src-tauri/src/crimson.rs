@@ -77,6 +77,19 @@ struct GraphicsAdapter {
     name: String,
     dedicated_bytes: u64,
     frame_generation_limit: u8,
+    #[serde(skip)]
+    device_id: [u32; 4],
+    #[serde(skip)]
+    driver: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct QualityIdentity {
+    pub engine: String,
+    pub device_id: [u32; 4],
+    pub driver: i64,
+    pub output: [u32; 2],
 }
 
 #[derive(Serialize)]
@@ -140,6 +153,8 @@ pub struct Status {
     pub smooth_options: CrimsonLaunchOptions,
     pub quality_options: CrimsonLaunchOptions,
     pub recommended_mode: Mode,
+    #[serde(skip)]
+    pub(crate) quality_identity: Option<QualityIdentity>,
     reason: Reason,
 }
 
@@ -191,14 +206,30 @@ impl Status {
             && self.hardware.memory_bytes >= RAM_WARNING_BYTES
             && self.hardware.logical_cores >= 12
             && self.hardware.display.as_ref().is_some_and(|display| display.height.min(display.width) >= 1440)
-            && runs.stable_quality(game_id, &machine, self.quality_options)
+            && self.quality_identity.as_ref().is_some_and(|identity| {
+                runs.stable_quality(game_id, &machine, identity, self.quality_options)
+            })
         {
             self.recommended_mode = Mode::Native;
             self.reason = Reason::StableQuality;
         }
     }
 
-    pub(crate) fn options_for(&self, game: &Game, mode: Mode) -> Result<CrimsonLaunchOptions, String> {
+    pub(crate) fn launch_plan(
+        &self, game: &Game, requested: Option<ModeRequest>, bundled: bool,
+    ) -> Result<(Mode, CrimsonLaunchOptions), String> {
+        let mode = requested.and_then(ModeRequest::preset).unwrap_or(self.recommended_mode);
+        if mode == Mode::Custom && !bundled {
+            return Err("Custom configurations require the Crimson bundled with this launcher.".into());
+        }
+        let options = self.options_for(game, mode)?;
+        if !bundled && mode == Mode::Smooth && options.frame_generation == 1 {
+            return Ok((Mode::Native, self.quality_options));
+        }
+        Ok((mode, options))
+    }
+
+    fn options_for(&self, game: &Game, mode: Mode) -> Result<CrimsonLaunchOptions, String> {
         let options = match mode {
             Mode::Smooth => self.smooth_options,
             Mode::Native => self.quality_options,
@@ -338,7 +369,18 @@ pub fn status(game: Option<&Game>) -> Result<Status, String> {
         })
         .unwrap_or_default();
     let runtime_ready = game.is_some() && missing_runtime_files.is_empty();
-    let custom_options_available = executable.as_deref().is_some_and(crimson_portable::has_known_controls);
+    let engine = executable.as_deref().and_then(crimson_portable::planned_engine_hash);
+    let custom_options_available = engine.is_some();
+    let quality_identity = (|| {
+        let gpu = hardware.gpu.as_ref()?;
+        let display = hardware.display.as_ref()?;
+        Some(QualityIdentity {
+            engine: engine?,
+            device_id: gpu.device_id,
+            driver: gpu.driver?,
+            output: [display.width, display.height],
+        })
+    })();
     let frame_generation_limit = hardware.gpu.as_ref().map_or(1, |gpu| gpu.frame_generation_limit);
     let frame_generation_supported = frame_generation_limit > 1;
     let (recommended_mode, reason) = recommend(&hardware, custom_options_available);
@@ -361,6 +403,7 @@ pub fn status(game: Option<&Game>) -> Result<Status, String> {
         missing_game_files,
         missing_runtime_files,
         recommended_mode,
+        quality_identity,
         reason,
     })
 }
@@ -614,13 +657,14 @@ fn current_display() -> Option<Display> {
 
 #[cfg(windows)]
 fn graphics_adapter() -> GraphicsProbe {
+    use windows::core::Interface;
     use windows::Win32::Graphics::{
         Direct3D::D3D_FEATURE_LEVEL_12_0,
         Direct3D12::{D3D12CreateDevice, ID3D12Device},
         Dxgi::{
             CreateDXGIFactory2, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS,
             DXGI_ERROR_NOT_FOUND, DXGI_ERROR_UNSUPPORTED, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
-            IDXGIAdapter1, IDXGIFactory6,
+            IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
         },
     };
 
@@ -668,6 +712,12 @@ fn graphics_adapter() -> GraphicsProbe {
                     frame_generation_limit: if desc.VendorId == 0x10de { frame_generation_limit(&name) } else { 1 },
                     name,
                     dedicated_bytes: desc.DedicatedVideoMemory as u64,
+                    device_id: [desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision],
+                    driver: if complete {
+                        adapter.CheckInterfaceSupport(&IDXGIDevice::IID).ok().filter(|version| *version != 0)
+                    } else {
+                        None
+                    },
                 }),
                 // If an earlier adapter could not be tested, it might actually be selected.
                 missing_requirement: if complete { graphics_requirement(&device) } else { None },
@@ -743,6 +793,8 @@ mod tests {
                 name: name.into(),
                 dedicated_bytes: vram << 30,
                 frame_generation_limit: frame_generation_limit(name),
+                device_id: [0; 4],
+                driver: None,
             }),
             cpu_name: None,
             logical_cores: 28,
@@ -837,6 +889,32 @@ mod tests {
         assert_eq!(frame_generation_limit("NVIDIA RTX 5000 Ada Generation"), 1);
         assert_eq!(frame_generation_limit("NVIDIA GeForce RTX 4090"), 2);
         assert_eq!(frame_generation_limit("NVIDIA GeForce RTX 5060 Laptop GPU"), 6);
+    }
+
+    #[test]
+    fn explicit_cache_selection_overrides_the_automatic_recommendation() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut library = Library::open(temp.path().join("library.json")).unwrap();
+        let executable = temp.path().join(crimson_portable::ENGINE_NAME);
+        fs::write(&executable, b"engine fixture").unwrap();
+        let mut game = library.add(NewGame {
+            name: "Fixture".into(),
+            install_dir: temp.path().to_path_buf(),
+            executable,
+            launch_args: String::new(),
+        }).unwrap();
+        let mut status = status(None).unwrap();
+        status.recommended_mode = Mode::Smooth;
+        status.frame_generation_limit = 2;
+        status.smooth_options = preset_options(CrimsonConsole::SeriesS, 2);
+        assert_eq!(status.launch_plan(&game, None, true).unwrap().1.console, CrimsonConsole::SeriesS);
+        assert_eq!(status.launch_plan(&game, Some(ModeRequest::Native), true).unwrap().1, status.quality_options);
+
+        let mut custom = status.quality_options;
+        custom.series_x_output = CrimsonSeriesXOutput::Original;
+        custom.frame_rate_limit = 30;
+        game.crimson_launch_options = Some(custom);
+        assert_eq!(status.launch_plan(&game, Some(ModeRequest::Custom), true).unwrap().1, custom);
     }
 
     #[cfg(windows)]

@@ -177,15 +177,7 @@ fn prepare_crimson(
     let bundled = crate::crimson_portable::prepare_engine(executable)?;
 
     let explicit = request.and_then(crimson::ModeRequest::preset);
-    let mut mode = explicit.unwrap_or(status.recommended_mode);
-    if mode == crimson::Mode::Custom && !bundled {
-        return Err("Custom configurations require the Crimson bundled with this launcher.".into());
-    }
-    let mut options = status.options_for(game, mode)?;
-    if !bundled && mode == crimson::Mode::Smooth && options.frame_generation == 1 {
-        mode = crimson::Mode::Native;
-        options = status.quality_options;
-    }
+    let (mut mode, mut options) = status.launch_plan(game, request, bundled)?;
 
     if !crate::crimson_prompts::installed(&game.install_dir) {
         progress.setup = Some(SetupProgress::KeyPrompts);
@@ -225,36 +217,9 @@ fn prepare_crimson(
     }
 
     if bundled {
-        let patch = crate::crimson_cache_patch::pending(game).and_then(|pending| {
-            let Some(install) = pending else { return Ok(None) };
-            progress.setup = Some(SetupProgress::ShaderCache);
+        crate::crimson_cache::prepare_assets(game, status.adapter_name().as_deref(), progress, |progress| {
             report_startup(app, &game.id, progress);
-            install.run().map(Some)
         });
-        match patch {
-            Ok(Some(recipes)) => progress.lines.push_back(crate::crimson_cache_patch::installed_line(recipes)),
-            Ok(None) => {}
-            Err(error) => progress.lines.push_back(format!("Graphics cache patch: {error}")),
-        }
-
-        let seed = crate::crimson_shader_seed::pending(game, status.adapter_name().as_deref());
-        let applied = seed.and_then(|pending| {
-            let Some(install) = pending else { return Ok(None) };
-            progress.setup = Some(SetupProgress::ShaderCache);
-            report_startup(app, &game.id, progress);
-            install.run().map(Some)
-        });
-        match applied {
-            Ok(Some(cache)) => progress.lines.push_back(format!(
-                "Built-in shader cache available. {} entries added from {}.",
-                cache.written, cache.entries
-            )),
-            Ok(None) => {}
-            Err(error) => {
-                progress.notice = Some("The built-in shader cache could not be installed. Crimson will prepare shaders normally.".into());
-                progress.lines.push_back(error.to_string());
-            }
-        }
     }
 
     progress.setup = None;
@@ -262,7 +227,10 @@ fn prepare_crimson(
     progress.planned_options = Some(options);
     report_startup(app, &game.id, progress);
     let launch = crimson::launch_game(game, options, &status)?;
-    state.runs().planned(run_id, mode, bundled.then_some(options), status.adapter_name(), status.machine_key());
+    state.runs().planned(
+        run_id, mode, bundled.then_some(options), status.adapter_name(), status.machine_key(),
+        status.quality_identity,
+    );
     Ok(launch)
 }
 

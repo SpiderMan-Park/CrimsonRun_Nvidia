@@ -1,9 +1,12 @@
 import { translate } from "./i18n";
-import type { CrimsonLaunchOptions, CrimsonMode, CrimsonStatus } from "./types";
+import type { Game, CrimsonLaunchOptions, CrimsonMode, CrimsonStatus } from "./types";
 
+const sessionModes = new Map<string, CrimsonMode>();
 const launchModeKey = (gameId: string) => `crimsonrun.crimson.mode.${gameId}`;
 
 export function rememberedCrimsonMode(gameId: string): CrimsonMode {
+  const session = sessionModes.get(gameId);
+  if (session) return session;
   try {
     const mode = localStorage.getItem(launchModeKey(gameId))
       ?? localStorage.getItem("crimsonrun.scarlett.mode." + gameId);
@@ -16,11 +19,17 @@ export function rememberedCrimsonMode(gameId: string): CrimsonMode {
 
 export function rememberCrimsonMode(gameId: string, mode: CrimsonMode) {
   if (!gameId) return;
+  sessionModes.set(gameId, mode);
   try {
     localStorage.setItem(launchModeKey(gameId), mode);
   } catch {
     // The choice still applies for this launcher session.
   }
+}
+
+export function selectedCrimsonMode(game: Game): CrimsonMode {
+  const choice = rememberedCrimsonMode(game.id);
+  return choice === "custom" && !game.crimsonLaunchOptions ? "auto" : choice;
 }
 
 export function recommendedCrimsonOptions(status: CrimsonStatus): CrimsonLaunchOptions {

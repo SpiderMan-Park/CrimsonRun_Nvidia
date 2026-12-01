@@ -77,7 +77,7 @@ fn read_installation(game: &Game, catalogue: &Catalogue) -> Keymap {
     // Use the executable in the folder that the launcher would select.
     // The library entry can still have the earlier filename.
     let verified = crimson::find_engine(&game.install_dir)
-        .is_some_and(|engine| crimson_portable::has_known_controls(&engine))
+        .is_some_and(|engine| crimson_portable::planned_engine_hash(&engine).is_some())
         && digest(&game.install_dir.join("game_scarlett_master.exe"))
             .is_ok_and(|value| value.eq_ignore_ascii_case(&catalogue.title_sha256));
     let config_path = verified.then(|| {

@@ -3,7 +3,7 @@ import { createStore, produce, reconcile } from "solid-js/store";
 import { api, errorText, events } from "./api";
 import { count, duration, playtime } from "./format";
 import { toast } from "./toast";
-import { rememberedCrimsonMode } from "./crimsonLaunch";
+import { selectedCrimsonMode } from "./crimsonLaunch";
 import type { Game, Runtime, ScanReport, CrimsonLaunchOptions, CrimsonMode, CrimsonStartupProgress, Settings, TaskProgress, VerifyMode, VerifyReport } from "./types";
 import { checkForUpdates, loadVersion } from "./updater";
 import { DEFAULT_LANGUAGE, language, translate, translateBackend } from "./i18n";
@@ -329,9 +329,8 @@ export async function launch(
 ) {
   if (store.launching[id] || store.running[id]) return;
   const game = store.games.find((g) => g.id === id);
-  const remembered = id === store.crimsonGameId ? rememberedCrimsonMode(id) : undefined;
   const crimsonMode = options.crimsonMode
-    ?? (remembered === "custom" && !game?.crimsonLaunchOptions ? "auto" : remembered);
+    ?? (id === store.crimsonGameId && game ? selectedCrimsonMode(game) : undefined);
   if (!options.threats && game?.lastScan?.status === "threats") {
     setDialog({ type: "threats", id, crimsonMode });
     return;

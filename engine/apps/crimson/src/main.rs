@@ -218,6 +218,10 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let cli = Cli::parse();
+    #[cfg(windows)]
+    if matches!(&cli.command, Command::Shaders { .. } | Command::Warm { .. }) {
+        portable::apply_offline_console()?;
+    }
     match cli.command {
         #[cfg(windows)]
         Command::ImportSave { file } => portable::import_save(&file),

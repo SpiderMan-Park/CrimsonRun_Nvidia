@@ -190,9 +190,9 @@ pub async fn crimson_runs(app: AppHandle, id: String) -> CmdResult<Vec<crimson_d
 
 #[tauri::command]
 pub async fn crimson_cache(
-    app: AppHandle, id: String, action: Option<crate::crimson_cache::Action>,
+    app: AppHandle, id: String, action: Option<crate::crimson_cache::Action>, mode: Option<crimson::ModeRequest>,
 ) -> CmdResult<crate::crimson_cache::Status> {
-    tauri::async_runtime::spawn_blocking(move || crate::crimson_cache::request(&app, &id, action))
+    tauri::async_runtime::spawn_blocking(move || crate::crimson_cache::request(&app, &id, action, mode))
         .await.map_err(err)?
 }
 

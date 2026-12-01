@@ -1,7 +1,7 @@
 import { createEffect, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { api, errorText } from "../lib/api";
 import { language, translate, translateBackend, type Message } from "../lib/i18n";
-import { crimsonPlanLabel } from "../lib/crimsonLaunch";
+import { crimsonImageLabel, crimsonPlanLabel, selectedCrimsonMode } from "../lib/crimsonLaunch";
 import { openCrimsonPage, setDialog, store } from "../lib/store";
 import { toast } from "../lib/toast";
 import type { Game, CrimsonCacheStatus, CrimsonRun } from "../lib/types";
@@ -91,7 +91,9 @@ function CrimsonCachePanel(props: { gameId: string }) {
     const current = ++request;
     if (action) setBusy(true);
     try {
-      const result = await api.crimsonCache(props.gameId, action);
+      const game = store.games.find((entry) => entry.id === props.gameId);
+      const mode = action === "start" && game ? selectedCrimsonMode(game) : undefined;
+      const result = await api.crimsonCache(props.gameId, action, mode);
       if (current === request) {
         setStatus(result);
         setError("");
@@ -119,6 +121,11 @@ function CrimsonCachePanel(props: { gameId: string }) {
         </Button>
       </header>
       <p class="panel-note" role="status">{translate(messages[status().phase])}</p>
+      <Show when={status().options}>{(options) => (
+        <p class="panel-note">
+          {translate("Launch configuration")} · {translate(options().console === "seriesS" ? "Series S" : "Series X")} · {crimsonImageLabel(options())}
+        </p>
+      )}</Show>
       <Show when={error()}>{(message) => <p class="crimson-alert" role="alert">{message()}</p>}</Show>
       <Show when={status().lines.length}>
         <details class="crimson-cache-output" open={running()}>

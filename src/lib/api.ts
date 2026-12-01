@@ -37,7 +37,8 @@ export const api = {
     invoke<Game>("crimson_save_launch_options", { id, options }),
   crimsonControls: (id: string | null) => invoke<CrimsonKeymap>("crimson_controls", { id }),
   crimsonRuns: (id: string) => invoke<CrimsonRun[]>("crimson_runs", { id }),
-  crimsonCache: (id: string, action?: "start" | "pause") => invoke<CrimsonCacheStatus>("crimson_cache", { id, action }),
+  crimsonCache: (id: string, action?: "start" | "pause", mode?: CrimsonMode) =>
+    invoke<CrimsonCacheStatus>("crimson_cache", { id, action, mode }),
   openCrimsonLog: (id: string, runId: string) => invoke<void>("open_crimson_log", { id, runId }),
   findCrimsonSaves: (id: string) => invoke<Game>("find_crimson_saves", { id }),
   inspectFolder: (path: string) => invoke<FolderInspection>("inspect_folder", { path }),

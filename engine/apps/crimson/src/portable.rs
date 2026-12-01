@@ -223,6 +223,7 @@ pub(crate) fn launch_adjacent() -> Result<bool> {
             .env("CRIMSON_CACHE_DIR", &cache)
             .env("CRIMSON_DATA_DIR", &saves)
             .env("CRIMSON_STREAMLINE_DIR", &streamline)
+            .env("CRIMSON_PORTABLE_CONSOLE", console)
             .env("CRIMSON_FRAME_GEN", frames.to_string())
             .env("CRIMSON_FG_WARMUP_SECONDS", "70")
             .current_dir(game_dir);
@@ -310,6 +311,18 @@ pub(crate) fn import_save(file: &Path) -> Result<()> {
     let slot = crimson_hle::modules::xgamesave::import_ps5_save(file, &destination)
         .context("importing the PS5 save")?;
     println!("Imported save into {slot}.");
+    Ok(())
+}
+
+pub(crate) fn apply_offline_console() -> Result<()> {
+    if let Ok(requested) = env::var("CRIMSON_PORTABLE_CONSOLE") {
+        let (console, _) = choose_console(Some(&requested), 1, false)?;
+        crimson_hle::console::set(if console == "series-s" {
+            crimson_hle::console::Console::SeriesS
+        } else {
+            crimson_hle::console::Console::SeriesX
+        });
+    }
     Ok(())
 }
 

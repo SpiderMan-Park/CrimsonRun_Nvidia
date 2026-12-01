@@ -274,6 +274,7 @@ export interface CrimsonStartupProgress {
 export type CrimsonOutcome = "active" | "completed" | "failed" | "stopped" | "interrupted" | "imported";
 
 export interface CrimsonCacheStatus {
+  options?: CrimsonLaunchOptions | null;
   phase: "idle" | "running" | "completed" | "paused" | "failed";
   lines: string[];
 }

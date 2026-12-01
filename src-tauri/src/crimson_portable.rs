@@ -67,9 +67,20 @@ pub fn is_bundled_engine(path: &Path) -> bool {
 }
 
 /// The earlier executors in this manifest use the same bindings catalogue.
-pub(crate) fn has_known_controls(path: &Path) -> bool {
+pub(crate) fn planned_engine_hash(path: &Path) -> Option<String> {
     let files = manifest();
-    has_spec(path, &files.engine) || files.previous_engines.iter().any(|old| has_spec(path, old))
+    let size = path.metadata().ok()?.len();
+    let mut candidates = std::iter::once(&files.engine).chain(&files.previous_engines)
+        .filter(|spec| spec.size as u64 == size);
+    if candidates.clone().next().is_none() {
+        return None;
+    }
+    let digest: String = Sha256::digest(std::fs::read(path).ok()?)
+        .iter().map(|byte| format!("{byte:02x}")).collect();
+    candidates.any(|spec| spec.sha256 == digest).then(|| {
+        // A recognized earlier image will be replaced by the verified payload at launch.
+        if has_embedded_engine() { files.engine.sha256 } else { digest }
+    })
 }
 
 fn has_spec(path: &Path, spec: &FileSpec) -> bool {

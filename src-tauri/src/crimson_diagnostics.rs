@@ -230,6 +230,8 @@ pub struct Run {
     pub options: Option<CrimsonLaunchOptions>,
     pub adapter: Option<String>,
     machine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quality_identity: Option<crate::crimson::QualityIdentity>,
     pub stage: Stage,
     pub outcome: Outcome,
     pub error: Option<String>,
@@ -298,10 +300,14 @@ impl RunBook {
         })
     }
 
-    pub fn stable_quality(&self, game_id: &str, machine: &str, options: CrimsonLaunchOptions) -> bool {
+    pub(crate) fn stable_quality(
+        &self, game_id: &str, machine: &str, identity: &crate::crimson::QualityIdentity,
+        options: CrimsonLaunchOptions,
+    ) -> bool {
         self.entries.iter().find(|run| {
             run.game_id == game_id
                 && run.machine.as_deref() == Some(machine)
+                && run.quality_identity.as_ref() == Some(identity)
                 && run.options == Some(options)
                 && (run.outcome == Outcome::Failed
                     || (clean_exit(run) && run.stage == Stage::Rendering && run.metrics.seconds >= 60.0))
@@ -327,6 +333,7 @@ impl RunBook {
             options: None,
             adapter: None,
             machine: None,
+            quality_identity: None,
             stage: Stage::Checking,
             outcome: Outcome::Active,
             error: None,
@@ -338,13 +345,15 @@ impl RunBook {
     }
 
     pub fn planned(
-        &mut self, id: &str, mode: Mode, options: Option<CrimsonLaunchOptions>, adapter: Option<String>, machine: String,
+        &mut self, id: &str, mode: Mode, options: Option<CrimsonLaunchOptions>, adapter: Option<String>,
+        machine: String, quality_identity: Option<crate::crimson::QualityIdentity>,
     ) {
         if let Some(run) = self.find(id) {
             run.mode = Some(mode);
             run.options = options;
             run.adapter = adapter;
             run.machine = Some(machine);
+            run.quality_identity = quality_identity;
         }
         self.save();
     }
@@ -434,6 +443,7 @@ impl RunBook {
             options: None,
             adapter: None,
             machine: None,
+            quality_identity: None,
             stage: collector.stage(false),
             outcome: Outcome::Imported,
             error: collector.error.clone(),
@@ -930,8 +940,11 @@ mod tests {
             mouse_look: true,
             mouse_invert_y: false,
         };
+        let identity = crate::crimson::QualityIdentity {
+            engine: "fixture engine".into(), device_id: [1, 2, 3, 4], driver: 1, output: [2560, 1440],
+        };
         let id = history.begin("title", Some(Mode::Native));
-        history.planned(&id, Mode::Native, Some(options), None, "machine".into());
+        history.planned(&id, Mode::Native, Some(options), None, "machine".into(), Some(identity.clone()));
         let run = history.find(&id).unwrap();
         run.stage = Stage::Rendering;
         run.outcome = Outcome::Stopped;
@@ -940,14 +953,20 @@ mod tests {
         run.metrics.render_fps = Some(30.0);
         run.metrics.p95_ms = Some(33);
 
-        assert!(history.stable_quality("title", "machine", options));
-        assert!(!history.stable_quality("title", "other", options));
-        assert!(!history.stable_quality("title", "machine", CrimsonLaunchOptions { borderless: true, ..options }));
+        assert!(history.stable_quality("title", "machine", &identity, options));
+        let mut upgraded = identity.clone();
+        upgraded.driver += 1;
+        assert!(!history.stable_quality("title", "machine", &upgraded, options));
+        upgraded = identity.clone();
+        upgraded.engine = "another engine".into();
+        assert!(!history.stable_quality("title", "machine", &upgraded, options));
+        assert!(!history.stable_quality("title", "other", &identity, options));
+        assert!(!history.stable_quality("title", "machine", &identity, CrimsonLaunchOptions { borderless: true, ..options }));
 
         let id = history.begin("title", Some(Mode::Native));
-        history.planned(&id, Mode::Native, Some(options), None, "machine".into());
+        history.planned(&id, Mode::Native, Some(options), None, "machine".into(), Some(identity.clone()));
         history.finish(&id, Outcome::Failed, Some(1), None, None);
-        assert!(!history.stable_quality("title", "machine", options));
+        assert!(!history.stable_quality("title", "machine", &identity, options));
     }
 
     #[test]
@@ -968,7 +987,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut history = RunBook::load(dir.path().to_path_buf());
         let good = history.begin("test", None);
-        history.planned(&good, Mode::Smooth, None, Some("GPU".into()), "machine".into());
+        history.planned(&good, Mode::Smooth, None, Some("GPU".into()), "machine".into(), None);
         let source = dir.path().join("last-run.log");
         fs::write(&source, format!("{SCENE}{FRAMES}")).unwrap();
         let mut sample = Collector::new(source, false);
@@ -976,7 +995,7 @@ mod tests {
         history.progress(&good, Stage::Rendering, Some(&sample));
         history.finish(&good, Outcome::Completed, Some(0), None, Some(&sample));
         let bad = history.begin("test", Some(Mode::Native));
-        history.planned(&bad, Mode::Native, None, None, "machine".into());
+        history.planned(&bad, Mode::Native, None, None, "machine".into(), None);
         history.finish(&bad, Outcome::Failed, Some(1), Some("example failure".into()), None);
         assert!(history.last_good("test", "other", true).is_none());
         assert!(history.last_good("test", "machine", false).is_none());
