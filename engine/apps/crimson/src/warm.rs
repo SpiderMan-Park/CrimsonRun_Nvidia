@@ -165,7 +165,48 @@ pub fn prepare_if_needed(jobs: Option<usize>) -> Result<()> {
     retained
 }
 
+fn local_inputs(dir: &Path) -> Result<String> {
+    let mut sources = [
+        dir.join("known-pipelines.bin"),
+        dir.join("known-shaders.bin"),
+        known::used_file(dir),
+    ].iter().map(|path| crate::portable::file_stamp(path)).collect::<Result<Vec<_>>>()?;
+    let bad = match crate::portable::file_stamp(&dir.join("warm-bad.txt")) {
+        // The full precompiler creates this journal even when it has no failures.
+        Ok(stamp) if stamp.starts_with("0:") => "-".to_owned(),
+        Ok(stamp) => stamp,
+        Err(error) if error.downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => "-".to_owned(),
+        Err(error) => return Err(error),
+    };
+    sources.push(bad);
+    Ok(sources.join("\n"))
+}
+
+fn read_local_receipt(text: &str) -> Option<(&str, &str, &str)> {
+    let (keys, rest) = text.strip_prefix("2\n")?.split_once('\n')?;
+    if keys.len() != 64 || !keys.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let (library, inputs) = rest.split_once('\n')?;
+    Some((keys, library, inputs))
+}
+
 fn prepare_local_used(dir: &Path, fingerprint: &str) -> Result<()> {
+    let local_id = known::local_library_fingerprint();
+    let marker = dir.join(format!(".crimson-portable-local-{local_id}"));
+    let previous = dir.join(format!("{}-{local_id}", crimson_core::compat::PORTABLE_LOCAL_MARKER));
+    let library_stamp = || crate::portable::file_stamp(&known::local_library_file(dir));
+    let inputs = local_inputs(dir).ok();
+    let saved = std::fs::read_to_string(&marker).unwrap_or_default();
+    let current = read_local_receipt(&saved);
+    if let (Some((_, library, saved_inputs)), Some(inputs), Ok(actual)) =
+        (current, inputs.as_deref(), library_stamp())
+        && library == actual && saved_inputs == inputs
+    {
+        println!("Reusing the local graphics pipeline library (unchanged inputs).");
+        return Ok(());
+    }
     let used = known::used_keys(dir)?;
     if used.is_empty() {
         println!("No previously used pipelines to retain locally.");
@@ -188,15 +229,26 @@ fn prepare_local_used(dir: &Path, fingerprint: &str) -> Result<()> {
         hash.update(keys[index].as_bytes());
     }
     let working_set = hash.finalize().to_hex();
-    let local_id = known::local_library_fingerprint();
-    let marker = dir.join(format!(".crimson-portable-local-{local_id}"));
-    let previous = dir.join(format!("{}-{local_id}", crimson_core::compat::PORTABLE_LOCAL_MARKER));
-    let stamp = || crate::portable::file_stamp(&known::local_library_file(dir))
-        .map(|library| format!("1\n{working_set}\n{library}"));
-    if stamp().is_ok_and(|expected| [&marker, &previous].into_iter()
-        .any(|path| std::fs::read_to_string(path).is_ok_and(|saved| saved == expected))) {
-        println!("Reusing the local graphics pipeline library.");
-        return Ok(());
+    let publish = || -> Result<()> {
+        // A download or an interrupted write can change a journal during preparation.
+        if let Some(inputs) = inputs.as_deref()
+            && local_inputs(dir).is_ok_and(|after| after == inputs)
+            && let Ok(library) = library_stamp()
+        {
+            let receipt = format!("2\n{working_set}\n{library}\n{inputs}");
+            std::fs::write(&marker, receipt).with_context(|| format!("writing {}", marker.display()))?;
+        }
+        Ok(())
+    };
+    if let Ok(library) = library_stamp() {
+        let legacy = format!("1\n{working_set}\n{library}");
+        if saved == legacy
+            || current.is_some_and(|(keys, stamp, _)| keys == working_set.as_str() && stamp == library)
+            || std::fs::read_to_string(&previous).is_ok_and(|saved| saved == legacy)
+        {
+            println!("Reusing the local graphics pipeline library.");
+            return publish();
+        }
     }
 
     println!("Retaining up to {} previously used graphics pipelines in the local library.", indices.len());
@@ -211,12 +263,7 @@ fn prepare_local_used(dir: &Path, fingerprint: &str) -> Result<()> {
         println!("Checked {} of {} local pipeline recipes.", ((batch + 1) * LOCAL_AT_ONCE).min(indices.len()), indices.len());
     }
     println!("Checked {} previously used recipes for the local library ({refused} unavailable).", indices.len());
-    // The driver may have refused all recipes or the sampler guard excluded them.
-    // Only re-use a completion stamp backed by a published library file.
-    if let Ok(stamp) = stamp() {
-        std::fs::write(&marker, stamp).with_context(|| format!("writing {}", marker.display()))?;
-    }
-    Ok(())
+    publish()
 }
 
 pub fn make_local(these: &str) -> Result<()> {
@@ -582,6 +629,16 @@ mod tests {
         assert!(duplicate.contains(&format!("recipe {c} has more than one entry")));
         assert!(parse_recipe_keys("3e7e04c03727b40c").is_err());
         assert!(parse_recipe_keys(" ").is_err());
+    }
+
+    #[test]
+    fn retained_library_receipt_preserves_all_input_stamps() {
+        let keys = "a".repeat(64);
+        let inputs = "8:1\n24:2\n16:3\n-";
+        let receipt = format!("2\n{keys}\n24:4\n{inputs}");
+        assert_eq!(read_local_receipt(&receipt), Some((keys.as_str(), "24:4", inputs)));
+        assert!(read_local_receipt(&format!("1\n{keys}\n24:4")).is_none());
+        assert!(read_local_receipt("2\ninvalid\n24:4\n8:1").is_none());
     }
 
     #[test]

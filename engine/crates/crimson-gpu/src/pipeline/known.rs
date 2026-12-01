@@ -251,10 +251,14 @@ pub fn keys(dir: &Path) -> io::Result<Vec<String>> {
     Ok(all)
 }
 
+pub fn used_file(dir: &Path) -> PathBuf {
+    dir.join(super::library::EARLY_FILE)
+}
+
 /// Shared parsing for the used recipe list. A missing list is a cold run;
 /// a damaged line is ignored without losing its valid neighbours.
 pub fn used_keys(dir: &Path) -> io::Result<HashSet<String>> {
-    let text = match std::fs::read(dir.join(super::library::EARLY_FILE)) {
+    let text = match std::fs::read(used_file(dir)) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HashSet::new()),
         Err(error) => return Err(error),
