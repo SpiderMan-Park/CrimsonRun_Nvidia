@@ -64,6 +64,9 @@ pub struct Bootstrap {
     updates_configured: bool,
     crimson_game_id: Option<String>,
     adjacent_crimson: bool,
+    embedded_engine: bool,
+    embedded_nvidia: bool,
+    embedded_webview: bool,
 }
 
 #[tauri::command]
@@ -85,6 +88,11 @@ fn read_bootstrap(app: &AppHandle) -> Bootstrap {
                     None
                 }
             });
+        for game in library.games().to_vec().into_iter().filter(crimson::is_crimson) {
+            if let Err(e) = crimson::register_saves(&mut library, game) {
+                log::warn!("could not register Crimson saves: {e}");
+            }
+        }
         let adjacent_crimson = adjacent.is_some();
         let crimson_game_id = adjacent.or_else(|| {
             library.games().iter().find(|game| crimson::is_crimson(game))
@@ -115,6 +123,9 @@ fn read_bootstrap(app: &AppHandle) -> Bootstrap {
         updates_configured: releases::updates_configured(app.config()),
         crimson_game_id,
         adjacent_crimson,
+        embedded_engine: crate::crimson_portable::has_embedded_engine(),
+        embedded_nvidia: crate::nvidia_streamline::embedded(),
+        embedded_webview: cfg!(crimson_offline_runtime),
     }
 }
 
@@ -175,6 +186,15 @@ pub async fn crimson_controls(app: AppHandle, id: Option<String>) -> CmdResult<c
 }
 
 #[tauri::command]
+pub async fn crimson_save_controls(
+    app: AppHandle, id: String, edit: crimson_controls::Edit,
+) -> CmdResult<crimson_controls::Keymap> {
+    let game = app.state::<AppState>().library().get(&id).map_err(err)?.clone();
+    tauri::async_runtime::spawn_blocking(move || crimson_controls::save(&game, edit))
+        .await.map_err(err)?
+}
+
+#[tauri::command]
 pub async fn crimson_runs(app: AppHandle, id: String) -> CmdResult<Vec<crimson_diagnostics::Run>> {
     let game = app.state::<AppState>().library().get(&id).map_err(err)?.clone();
     if !crimson::is_crimson(&game) {
@@ -215,12 +235,9 @@ pub fn open_crimson_log(app: AppHandle, id: String, run_id: String) -> CmdResult
 pub fn find_crimson_saves(app: AppHandle, id: String) -> CmdResult<Game> {
     let state = app.state::<AppState>();
     let mut library = state.library();
-    let game = library.get(&id).map_err(err)?;
-    if game.save_dir.as_ref().is_some_and(|path| path.is_dir()) {
-        return Ok(game.clone());
-    }
-    let dir = crimson::saves_dir(game).ok_or("Crimson has not created a save folder for this game yet.")?;
-    library.update(&id, |game| game.save_dir = Some(dir)).map_err(err)
+    let game = library.get(&id).map_err(err)?.clone();
+    crimson::saves_dir(&game).ok_or("Check the TitleId in MicrosoftGame.config before starting the game.")?;
+    crimson::register_saves(&mut library, game)
 }
 
 #[tauri::command]
@@ -279,7 +296,16 @@ pub async fn add_game(
 
 #[tauri::command]
 pub fn update_game(app: AppHandle, id: String, patch: GamePatch) -> CmdResult<Game> {
-    let game = app.state::<AppState>().library().patch(&id, patch).map_err(err)?;
+    let game = {
+        let state = app.state::<AppState>();
+        let mut library = state.library();
+        let mut patch = patch;
+        if crimson::is_crimson(library.get(&id).map_err(err)?) {
+            patch.save_dir = None; // The engine's data root is authoritative.
+        }
+        let updated = library.patch(&id, patch).map_err(err)?;
+        crimson::register_saves(&mut library, updated)?
+    };
     system::refresh_tray(&app);
     Ok(game)
 }
@@ -722,9 +748,8 @@ pub async fn suggest_save_locations(app: AppHandle, id: String) -> CmdResult<Vec
             .into_iter()
             .map(|dir| saves::location(dir, true))
             .collect();
-        if let Some(path) = crimson::saves_dir(&game) {
-            found.retain(|location| location.path != path);
-            found.insert(0, saves::location(path, true));
+        if crimson::is_crimson(&game) {
+            return crimson::saves_dir(&game).map(|p| saves::location(p, false)).into_iter().collect();
         }
         for guess in saves::suggest_locations(&game.name, &game.install_dir, &state::save_roots()) {
             if !found.iter().any(|f| f.path == guess.path) {
@@ -746,16 +771,31 @@ pub async fn list_save_backups(app: AppHandle, id: String) -> CmdResult<Vec<Save
 }
 
 fn save_folder(game: &Game) -> CmdResult<PathBuf> {
-    game.save_dir
-        .clone()
-        .or_else(|| crimson::saves_dir(game))
+    if crimson::is_crimson(game) {
+        let path = crimson::saves_dir(game).ok_or("Check the TitleId in MicrosoftGame.config before starting the game.")?;
+        if game.save_dir.as_ref() != Some(&path) {
+            return Err("Reopen the save settings to check the game's current save folder.".into());
+        }
+        return Ok(path);
+    }
+    game.save_dir.clone()
         .ok_or_else(|| "Choose the game's save folder first, in Properties > Saves.".to_owned())
+}
+
+#[tauri::command]
+pub async fn crimson_story_slots(app: AppHandle, id: String) -> CmdResult<usize> {
+    let game = app.state::<AppState>().library().get(&id).map_err(err)?.clone();
+    let path = save_folder(&game)?;
+    tauri::async_runtime::spawn_blocking(move || crimson::story_slots(&path)).await.map_err(err)?
 }
 
 #[tauri::command]
 pub async fn backup_saves(app: AppHandle, id: String) -> CmdResult<Option<SaveBackup>> {
     let state = app.state::<AppState>();
     let game = state.library().get(&id).map_err(err)?.clone();
+    if state.sessions().contains_key(&id) || (crimson::is_crimson(&game) && crate::sessions::engine_is_running(&game.executable)) {
+        return Err("Close the game before backing up its saves.".into());
+    }
     let source = save_folder(&game)?;
     let target = state.paths.save_backups(&id);
     let backup = tauri::async_runtime::spawn_blocking(move || saves::backup(&source, &target, BackupReason::Manual))
@@ -770,6 +810,7 @@ pub async fn backup_saves(app: AppHandle, id: String) -> CmdResult<Option<SaveBa
 #[tauri::command]
 pub async fn check_runtimes(app: AppHandle, id: String) -> CmdResult<Vec<Runtime>> {
     let game = app.state::<AppState>().library().get(&id).map_err(err)?.clone();
+    if crimson::is_crimson(&game) { return Ok(Vec::new()); }
     tauri::async_runtime::spawn_blocking(move || runtimes::check(&game.executable, &game.install_dir))
         .await
         .map_err(err)
@@ -824,11 +865,17 @@ pub async fn restore_saves(app: AppHandle, id: String, backup_id: String) -> Cmd
     let game = state.library().get(&id).map_err(err)?.clone();
     let target = save_folder(&game)?;
     let backups = state.paths.save_backups(&id);
-    tauri::async_runtime::spawn_blocking(move || saves::restore(&backups, &backup_id, &target))
-        .await
-        .map_err(err)?
-        .map(|_| ())
-        .map_err(err)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        // start() holds the same lock through process creation.
+        let running = state.sessions();
+        if running.contains_key(&id)
+            || (crimson::is_crimson(&game) && crate::sessions::engine_is_running(&game.executable))
+        {
+            return Err("Close the game before restoring its saves.".into());
+        }
+        saves::restore(&backups, &backup_id, &target).map(|_| ()).map_err(err)
+    }).await.map_err(err)?
 }
 
 #[derive(serde::Deserialize)]

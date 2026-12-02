@@ -701,10 +701,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "crimson-controls"
+version = "0.1.0"
+
+[[package]]
+name = "crimson-profiles"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "crimsonrun"
 version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
+ "crimson-controls",
+ "crimson-profiles",
  "crimsonrun-core",
  "dirs 6.0.0",
  "flate2",

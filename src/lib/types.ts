@@ -200,26 +200,41 @@ export interface Bootstrap {
   discordBuiltin: boolean;
   crimsonGameId: string | null;
   adjacentCrimson: boolean;
+  embeddedEngine: boolean;
+  embeddedNvidia: boolean;
+  embeddedWebview: boolean;
 }
 
-export type CrimsonPreset = "smooth" | "native";
+export type CrimsonTier = "low" | "medium" | "high";
+export type CrimsonPreset = CrimsonTier;
 export type CrimsonMode = "auto" | CrimsonPreset | "custom";
 export type CrimsonLaunchOptions = {
   console: "seriesS" | "seriesX";
-  seriesXOutput: "dynamic1440" | "original";
+  seriesXOutput: "performance1080" | "dynamic1440" | "original";
   frameGeneration: number;
+  mfgUnlocker?: boolean;
   frameRateLimit: number;
   borderless: boolean;
-  mouseLook: boolean;
+  tuning?: {
+    hud: number;
+    sharpen: number;
+    shadowLift: number;
+    vehicleCenter: boolean;
+    mapSpeed: number;
+    mouseSpeed: number;
+    autoLimit: boolean;
+  };
   mouseInvertY: boolean;
 };
 
 export interface CrimsonStatus {
   hardware: {
-    gpu: { name: string; dedicatedBytes: number; frameGenerationLimit: number } | null;
+    gpu: { name: string; dedicatedBytes: number; budgetBytes: number | null; frameGenerationLimit: number } | null;
     cpuName: string | null;
     logicalCores: number;
     memoryBytes: number;
+    availableBytes: number | null;
+    commitBytes: number | null;
     display: { width: number; height: number; refreshHz: number | null } | null;
   };
   requirements: {
@@ -236,31 +251,36 @@ export interface CrimsonStatus {
   frameGenerationSupported: boolean;
   frameGenerationLimit: number;
   customOptionsAvailable: boolean;
-  smoothOptions: CrimsonLaunchOptions;
-  qualityOptions: CrimsonLaunchOptions;
+  presets: Record<CrimsonTier, CrimsonLaunchOptions>;
   recommendedMode: CrimsonPreset;
-  reason: "smallerVram" | "smoothness" | "stableQuality" | "unsupportedGpu" | "noGpu";
+  reason: "incomplete" | "smallGpu" | "budget" | "hostLimit" | "memoryPressure" | "displaySize" | "midRange" | "ampleResources" | "measured" | "recentSlow" | "recentFailure";
 }
 
 export interface CrimsonKey {
   id: string;
   label: string;
-  scope: number;
+  chinese: string;
+  controller: string;
   keys: string[];
 }
 
 export interface CrimsonKeymap {
   unavailable: "chooseFolder" | "compatibility" | null;
   configPath: string | null;
-  source: "config" | "defaults" | "reference" | null;
   warning: string | null;
   actions: CrimsonKey[];
+  supportedKeys: string[];
 }
+
+export type CrimsonControlEdit =
+  | { kind: "assign"; input: string; index: number; key: string }
+  | { kind: "removeAlternate"; input: string }
+  | { kind: "reset" };
 
 export type CrimsonStage = "checking" | "starting" | "preparing" | "loading" | "rendering";
 export interface CrimsonStartupProgress {
   stage: CrimsonStage;
-  setup: { kind: "keyPrompts" | "nvidia" | "shaderCache" } | null;
+  setup: { kind: "nvidia" } | null;
   notice: string | null;
   plannedMode: Exclude<CrimsonMode, "auto"> | null;
   plannedOptions: CrimsonLaunchOptions | null;
@@ -274,6 +294,9 @@ export interface CrimsonStartupProgress {
 export type CrimsonOutcome = "active" | "completed" | "failed" | "stopped" | "interrupted" | "imported";
 
 export interface CrimsonCacheStatus {
+  cachedShaders?: number | null;
+  skippedShaders?: number | null;
+  full?: boolean;
   options?: CrimsonLaunchOptions | null;
   phase: "idle" | "running" | "completed" | "paused" | "failed";
   lines: string[];
@@ -404,6 +427,7 @@ export type SessionEvent =
       exitCode: number | null;
       exitHint: string | null;
       startupError: string | null;
+      backupError?: string | null;
       stopped: boolean;
       game: Game | null;
     };

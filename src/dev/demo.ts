@@ -3,7 +3,7 @@
 
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { Bootstrap, Game, CrimsonStatus, Settings, VerifyReport } from "../lib/types";
+import type { Bootstrap, Game, CrimsonStatus, CrimsonControlEdit, CrimsonKeymap, Settings, VerifyReport } from "../lib/types";
 import { DEFAULT_LANGUAGE } from "../lib/i18n";
 import changelog from "../../CHANGELOG.md?raw";
 import { version as appVersion } from "../../package.json";
@@ -101,6 +101,27 @@ const games: Game[] = [
 
 const LANGUAGE_KEY = "crimsonrun.demo.language";
 
+const defaultControls = [
+  { id: "Forward", label: "Move forward / accelerate", chinese: "向前移动／车船加速", controller: "LS ↑", keys: ["W"] },
+  { id: "A", label: "Jump or climb / confirm", chinese: "跳跃或攀爬／确认", controller: "A", keys: ["Shift", "Enter"] },
+  { id: "B", label: "Rest or crouch / back", chinese: "休息或蹲下／返回", controller: "B", keys: ["R", "Backspace"] },
+  { id: "X", label: "Melee", chinese: "近战", controller: "X", keys: ["Space"] },
+  { id: "Y", label: "Enter vehicle / interact", chinese: "上下载具／互动", controller: "Y", keys: ["F"] },
+  { id: "RB", label: "Cover / next tab", chinese: "掩护／下一标签", controller: "RB", keys: ["Q"] },
+];
+const demoControls = new Map<string, typeof defaultControls>();
+
+function keymap(id: string): CrimsonKeymap {
+  const game = games.find((item) => item.id === id && item.executable.endsWith("Crimson.exe"));
+  return {
+    unavailable: game ? null : "chooseFolder",
+    configPath: game ? `${game.installDir}\\controller-bindings.ini` : null,
+    warning: null,
+    actions: structuredClone(demoControls.get(id) ?? defaultControls),
+    supportedKeys: [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Space", "Tab", "Enter", "Backspace", "Shift", "Ctrl", "Esc", "Mouse1", "Mouse2", "Mouse3"],
+  };
+}
+
 let settings: Settings = {
   language: localStorage.getItem(LANGUAGE_KEY) === "en" ? "en" : DEFAULT_LANGUAGE,
   launchBehavior: "minimize",
@@ -167,25 +188,31 @@ export function installDemo() {
             hostArch: "x86_64", hostOs: "windows", startHidden: false, discordBuiltin: false,
             repository: null, updatesConfigured: false,
             crimsonGameId: games.find((item) => item.executable.endsWith("Crimson.exe"))?.id ?? null,
-            adjacentCrimson: false,
+            adjacentCrimson: false, embeddedEngine: true, embeddedNvidia: true, embeddedWebview: true,
           } satisfies Bootstrap;
         case "crimson_status": {
-          const smoothOptions = {
+          const baseOptions = {
             console: "seriesS",
             seriesXOutput: "dynamic1440",
             frameGeneration: 2,
+            mfgUnlocker: false,
             frameRateLimit: 0,
             borderless: false,
-            mouseLook: true,
             mouseInvertY: false,
           } as const;
           const demo = games.find((item) => item.id === id && item.executable.endsWith("Crimson.exe"));
+          const saved = demo?.crimsonLaunchOptions;
+          const preferences = (cap: number) => ({
+            ...baseOptions, tuning: saved?.tuning, borderless: saved?.borderless ?? false,
+            mouseInvertY: saved?.mouseInvertY ?? false, frameGeneration: 1,
+            frameRateLimit: saved?.tuning?.autoLimit === false ? saved.frameRateLimit : cap,
+          });
           return {
             hardware: {
-              gpu: { name: "NVIDIA GeForce RTX 5060", dedicatedBytes: 8 * 1024 ** 3, frameGenerationLimit: 6 },
+              gpu: { name: "NVIDIA GeForce RTX 5060", budgetBytes: 6.4 * 1024 ** 3, dedicatedBytes: 8 * 1024 ** 3, frameGenerationLimit: 6 },
               cpuName: "Intel Core i7-14700F",
               logicalCores: 28,
-              memoryBytes: 64 * 1024 ** 3,
+              memoryBytes: 64 * 1024 ** 3, availableBytes: 31 * 1024 ** 3, commitBytes: 25 * 1024 ** 3,
               display: { width: 2560, height: 1440, refreshHz: 60 },
             },
             requirements: { blockers: [], lowVram: false, lowSystemMemory: false },
@@ -198,10 +225,13 @@ export function installDemo() {
             frameGenerationSupported: true,
             frameGenerationLimit: 6,
             customOptionsAvailable: !!demo,
-            smoothOptions,
-            qualityOptions: { ...smoothOptions, console: "seriesX", frameGeneration: 1 },
-            recommendedMode: "smooth",
-            reason: "smallerVram",
+            presets: {
+              low: { ...preferences(30) },
+              medium: { ...preferences(40), console: "seriesX", seriesXOutput: "performance1080" },
+              high: { ...preferences(60), console: "seriesX" },
+            },
+            recommendedMode: "low",
+            reason: "smallGpu",
           } satisfies CrimsonStatus;
         }
         case "crimson_save_launch_options": {
@@ -213,7 +243,20 @@ export function installDemo() {
           return structuredClone(updated);
         }
         case "crimson_controls":
-          return { unavailable: "chooseFolder", configPath: null, source: null, warning: null, actions: [] };
+          return keymap(id);
+        case "crimson_save_controls": {
+          const edit = args.edit as CrimsonControlEdit;
+          const updated = keymap(id);
+          if (edit.kind === "reset") demoControls.delete(id);
+          else {
+            const row = updated.actions.find((item) => item.id === edit.input);
+            if (!row) throw new Error("Unknown controller input.");
+            if (edit.kind === "assign") row.keys[edit.index] = edit.key;
+            else row.keys.splice(1, 1);
+            demoControls.set(id, updated.actions);
+          }
+          return keymap(id);
+        }
         case "crimson_cache":
           return { phase: "idle", lines: [] };
         case "crimson_runs":
@@ -223,7 +266,10 @@ export function installDemo() {
           const executable = installDir.replace(/[\\/]+$/, "") + "\\Crimson.exe";
           const existing = games.find((item) => item.executable === executable);
           if (existing) return existing;
-          const entry = game(crypto.randomUUID(), "Grand Theft Auto VI", { installDir, executable });
+          const entry = game(crypto.randomUUID(), "Grand Theft Auto VI", {
+            installDir, executable, backupSaves: true,
+            saveDir: "C:\\Users\\you\\AppData\\Local\\crimson\\data\\7952987A\\saves",
+          });
           games.push(entry);
           return entry;
         }
@@ -283,6 +329,7 @@ export function installDemo() {
           void emit("crimsonrun://scan-finished", scanned);
           return scanned;
         }
+        case "crimson_story_slots": return 0;
         case "list_save_backups":
           return id === "nebula"
             ? [

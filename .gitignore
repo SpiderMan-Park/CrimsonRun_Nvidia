@@ -31,8 +31,9 @@ docs/*.md
 
 # Generated local installer inputs
 /src-tauri/assets/crimson-portable/engine.deflate
-/src-tauri/assets/crimson-prompts/*.xor
 /src-tauri/assets/nvidia-streamline-*.bin
+/src-tauri/assets/vc-runtime.bin
+/src-tauri/assets/webview2-x64.cab
 *.seed
 *.exe
 *.dll

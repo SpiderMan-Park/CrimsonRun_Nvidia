@@ -517,8 +517,10 @@
   }
 }
 
+.crimson-switch:not([data-custom]) { grid-template-columns: 1fr; }
+
 .crimson-switch[data-custom] {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .crimson-launch-options .dialog-body {
@@ -543,7 +545,7 @@
 
 .crimson-launch-option-group .setting-row,
 .crimson-launch-option-group .switch-field {
-  padding-block: var(--cr-space-2);
+  padding: var(--cr-space-2) 0;
 }
 
 .crimson-launch-option-group .select-control {
@@ -560,3 +562,71 @@
 .crimson-launch-options .crimson-alert {
   margin: 0;
 }
+
+/* The same controls work in the launcher and cache view. */
+.crimson-pages {
+  display: flex;
+  border-bottom: 1px solid var(--cr-border);
+  gap: 6px;
+}
+.crimson-pages button, .crimson-launch-links button {
+  border: 0;
+  background: none;
+  color: var(--cr-text-secondary);
+  font-weight: var(--cr-weight-semibold);
+  cursor: pointer;
+}
+.crimson-pages button {
+  flex: 1;
+  padding: 9px 4px;
+  border-radius: 6px 6px 0 0;
+  border-bottom: 2px solid transparent;
+}
+.crimson-pages button[aria-pressed="true"] {
+  background: var(--cr-accent-soft);
+  border-bottom-color: currentColor;
+  color: var(--cr-accent-text);
+}
+.crimson-pages button:hover, .crimson-launch-links button:hover { color: var(--cr-accent-text); }
+.crimson-launch-links { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 8px; }
+.crimson-launch-links button { color: var(--cr-accent-text); padding: 4px 0; font-size: var(--cr-text-sm); }
+.crimson-filters { border-top: 1px solid var(--cr-border); }
+.crimson-tuner {
+  display: grid;
+  grid-template-columns: minmax(94px, 1fr) minmax(74px, .8fr) 45px;
+  gap: 8px;
+  align-items: center;
+  padding: 9px 0;
+}
+.crimson-tuner input { width: 100%; min-width: 0; accent-color: var(--cr-accent-text); cursor: pointer; }
+.crimson-tuner output { font-variant-numeric: tabular-nums; text-align: right; }
+.crimson-launch-options .crimson-launch-option-note { color: var(--cr-text-secondary); line-height: 1.55; }
+.crimson-settings-summary { color: var(--cr-accent-text); font-size: var(--cr-text-xs); }
+.crimson-hud-preview {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: space-between;
+  min-height: 122px;
+  padding: 12px;
+  border-radius: 10px;
+  background:
+    linear-gradient(-11deg, #261d35 24%, transparent 24.4%),
+    linear-gradient(12deg, #563553 30%, transparent 30.4%),
+    linear-gradient(180deg, #473258, #cf7389 67%, #ff9b82);
+}
+.crimson-hud-preview span { color: #fff; font-size: var(--cr-text-xs); }
+.crimson-hud-preview output {
+  font: 700 12px/1.5 Consolas, monospace;
+  white-space: pre-wrap;
+  border-left: 3px solid #ff5e7a;
+  color: #f2f4f9;
+  background: #13151d;
+  padding: 6px 10px;
+  align-self: flex-end;
+}
+.crimson-input-intro { display: flex; gap: 16px; align-items: center; padding: 6px 2px; }
+.crimson-input-intro img { width: min(36%, 230px); }
+.crimson-input-intro p { margin: 0; font-size: var(--cr-text-sm); line-height: 1.6; color: var(--cr-text-secondary); }
+.crimson-scope { margin: 8px 0 14px; }
+.crimson-scope .crimson-pages { max-width: 420px; margin-bottom: 10px; }
+.crimson-scope .panel-note { color: var(--cr-text-secondary); line-height: 1.65; }

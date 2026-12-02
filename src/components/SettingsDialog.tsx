@@ -1,3 +1,9 @@
+import launcherLicense from "../../LICENSE?raw";
+import engineLicense from "../../engine/LICENSE?raw";
+import engineNotices from "../../engine/THIRD_PARTY_NOTICES.md?raw";
+import credits from "../../engine/CREDITS.md?raw";
+import nisLicense from "../../engine/crates/victory-gpu/src/sharpen/LICENSE?raw";
+import nvidiaLicense from "../../src-tauri/assets/nvidia-streamline-license.txt?raw";
 import { ArrowUpRight, Blocks, Bug, Eye, EyeOff, FolderOpen, Gamepad2, Info, Palette, RefreshCw, ScrollText, Settings2, X } from "./icons";
 import { createSignal, For, type JSX, Match, Show, Switch as SolidSwitch } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -638,9 +644,36 @@ function About(props: { compact?: boolean }) {
         </div>
         <div class="about-row">
           <dt>{translate("License")}</dt>
-          <dd>{props.compact ? "MIT" : translate("MIT, free and open source")}</dd>
+          <dd>{store.embeddedEngine ? translate("Client · MIT / Engine · GPL-3.0-or-later") : "MIT"}</dd>
         </div>
+        <Show when={store.embeddedEngine}>
+          <div class="about-row">
+            <dt>{translate("Included")}</dt>
+            <dd>{translate("Engine, keyboard and mouse, presets, shader compiler")}</dd>
+          </div>
+          <div class="about-row">
+            <dt>{translate("NVIDIA frame generation")}</dt>
+            <dd>{translate(store.embeddedNvidia ? "Streamline 2.14.16 and VC++ x64 · bundled" : "Not bundled")}</dd>
+          </div>
+          <div class="about-row">
+            <dt>WebView2</dt>
+            <dd>{translate(store.embeddedWebview ? "Offline fallback included" : "Not bundled")}</dd>
+          </div>
+          <div class="about-row">
+            <dt>{translate("Player provides")}</dt>
+            <dd>{translate("GTA VI 1.0.2.1 game folder only")}</dd>
+          </div>
+          <div class="about-row">
+            <dt>{translate("Created on this PC")}</dt>
+            <dd>{translate("Saves, backups and shader and pipeline caches")}</dd>
+          </div>
+        </Show>
       </dl>
+      <details class="crimson-licenses">
+        <summary>{translate("View licenses and credits")}</summary>
+        <pre tabindex="0">{[launcherLicense, ...(store.embeddedEngine ? [engineLicense, engineNotices, nisLicense, credits] : []),
+          ...(store.embeddedNvidia ? [nvidiaLicense] : [])].join("\n\n")}</pre>
+      </details>
       <Show when={props.compact}>
         <div class="about-actions">
           <Button icon={<ScrollText />} onClick={() => setDialog({ type: "changelog" })}>{translate("Changelog")}</Button>

@@ -1,6 +1,9 @@
 // Release builds are GUI programs: no console window behind the launcher.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(all(dev, not(debug_assertions), not(test)))]
+compile_error!("Build the release with Tauri CLI so the launcher embeds its frontend.");
+
 mod artwork;
 mod commands;
 mod details;
@@ -9,16 +12,15 @@ mod firewall;
 #[cfg(windows)]
 mod launcher_scale;
 mod nvidia_streamline;
+#[cfg(windows)]
+mod offline;
 mod releases;
 mod savedb;
 mod crimson;
 mod crimson_cache;
-mod crimson_cache_patch;
 mod crimson_controls;
 mod crimson_diagnostics;
 mod crimson_portable;
-mod crimson_prompts;
-mod crimson_shader_seed;
 mod sessions;
 mod shortcuts;
 mod state;
@@ -36,8 +38,24 @@ fn main() {
         eprintln!("CrimsonRun crashed: {info}");
     }));
 
-    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let smoke = std::env::args_os().any(|arg| arg == "--check-offline-runtime");
+    #[cfg(windows)]
+    if let Err(error) = offline::prepare(smoke) {
+        if !smoke { offline::report(&error); }
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
     let context = tauri::generate_context!();
+    #[cfg(windows)]
+    if smoke {
+        if let Err(error) = offline::smoke_test(context) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let builder = tauri::Builder::default();
 
     #[cfg(desktop)]
     let builder = {
@@ -157,11 +175,12 @@ fn main() {
         })
         .on_window_event(|window, event| {
             #[cfg(windows)]
-            if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = event
-                && window.label() == "main"
+            if window.label() == "main"
+                && matches!(event, WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true))
                 && let Some(webview) = window.app_handle().get_webview_window("main")
+                && let Ok(scale) = webview.scale_factor()
             {
-                launcher_scale::sync(&webview, *scale_factor);
+                launcher_scale::sync(&webview, scale);
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.app_handle().state::<AppState>();
@@ -181,6 +200,7 @@ fn main() {
             commands::crimson_status,
             commands::crimson_save_launch_options,
             commands::crimson_controls,
+            commands::crimson_save_controls,
             commands::crimson_runs,
             commands::crimson_cache,
             commands::open_crimson_log,
@@ -206,6 +226,7 @@ fn main() {
             commands::scan_folder,
             commands::suggest_save_locations,
             commands::list_save_backups,
+            commands::crimson_story_slots,
             commands::backup_saves,
             commands::restore_saves,
             commands::check_runtimes,

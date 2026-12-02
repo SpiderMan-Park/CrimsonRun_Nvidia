@@ -1,0 +1,1302 @@
+{
+  "version": "158.0.4370.45",
+  "source": "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/4fe269a2-de5a-488b-b6a0-9d9a42d641b8/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.45.x64.cab",
+  "directory": "Microsoft.WebView2.FixedVersionRuntime.158.0.4370.45.x64",
+  "archive": {
+    "name": "webview2-x64.cab",
+    "sha256": "a7d41bc8b51f5594130113c8e218742a2762fbc74c4ee4c2a4e59b9ec172aff5",
+    "size": 438192275
+  },
+  "files": [
+    {
+      "name": "158.0.4370.45.manifest",
+      "sha256": "8819e94cd39860e9a1e1b8fe255af52b4177814b09e2f97ba21b9500b36e89c9",
+      "size": 226
+    },
+    {
+      "name": "AdSelectionAttestationsPreloaded/ad-selection-attestations.dat",
+      "sha256": "dc94c97fb9437a5137a1d47b376e212732a15cb1266148792b94da6fa9939d17",
+      "size": 63
+    },
+    {
+      "name": "AdSelectionAttestationsPreloaded/manifest.json",
+      "sha256": "e92ad2a1a517ec4c6db1538513b0a529966249182b3a571fab3941ea3eff5ff0",
+      "size": 128
+    },
+    {
+      "name": "concrt140.dll",
+      "sha256": "a8a75e9998f3f13ae3d18a551c00268fb3f2f0ae92d75c288af3177a392800e6",
+      "size": 384264
+    },
+    {
+      "name": "Copilot.dat",
+      "sha256": "d79e27858722fcb4c2db9a7fa6bb4fb958eb90c2ab12fd35370be8c05dee7878",
+      "size": 8192
+    },
+    {
+      "name": "copilot_overlay_images_100_percent.pak",
+      "sha256": "5ece31bcc9654d7650ed8d97f20211a82a9acde07d34f3491d3e154e02d8f0cb",
+      "size": 8684
+    },
+    {
+      "name": "copilot_overlay_images_200_percent.pak",
+      "sha256": "96dac14293fa01b2efe691105b769e76e46168d12b220d48d84e4136100734c2",
+      "size": 23614
+    },
+    {
+      "name": "copilot_overlay_unscaled_images.pak",
+      "sha256": "7a8bf84c03de5113410d6f3b5a98ef9fd2a12407df72446e2f16fd916f3747af",
+      "size": 38789
+    },
+    {
+      "name": "copilotapp.exe",
+      "sha256": "54e9165b18d4b54f94b45f3b9d0c48b119610a71eaf08ff9c6daf738bfc9df15",
+      "size": 4912448
+    },
+    {
+      "name": "d3dcompiler_47.dll",
+      "sha256": "1fc2c6652bad2338274e515151639e1e4614cb43c3b5ca408909e812852d2130",
+      "size": 4763984
+    },
+    {
+      "name": "dual_engine_adapter_x64.dll",
+      "sha256": "2c09254c5efa7e2a8e8e0667b55745267acf62b845eaaf10d05044cb16244993",
+      "size": 5864136
+    },
+    {
+      "name": "dxcompiler.dll",
+      "sha256": "b00cec0f5e6f98959ed785a6b576b25c48ed4d552ca9aa2b4cb9218d4fd3ab09",
+      "size": 20599664
+    },
+    {
+      "name": "EBWebView/x64/EmbeddedBrowserWebView.dll",
+      "sha256": "c2f47e25ff8dccf853ba668a1e1d275a70b5ca909d02e433bb6829219cae1879",
+      "size": 9628488
+    },
+    {
+      "name": "EBWebView/x86/EmbeddedBrowserWebView.dll",
+      "sha256": "92bc1f877a9780e6fb77274dd6cc7f20554258ff6b267f2da4048a8aa2e599b4",
+      "size": 6010696
+    },
+    {
+      "name": "Edge.dat",
+      "sha256": "aad5a84356ee96f3d6ca9742b23b6124eafba558f6d60ceed6c3067dac459c81",
+      "size": 12288
+    },
+    {
+      "name": "edge_feedback/camera_mf_trace.wprp",
+      "sha256": "3f2eb6455f54365c27829f85dd64ca0bafaa8577a6c8e79a54a6dd4c67df6470",
+      "size": 24910
+    },
+    {
+      "name": "edge_feedback/mf_trace.wprp",
+      "sha256": "79a228f8f85310c27c292055d9e0e9b827c319c2472b4ba5b40e88851bc4b4f3",
+      "size": 12735
+    },
+    {
+      "name": "EdgeWebView.dat",
+      "sha256": "482297326005fcb6e961e9b3e327e4cbb151901e7ca55cbe2bf982823bc06934",
+      "size": 8192
+    },
+    {
+      "name": "eventlog_provider.dll",
+      "sha256": "43b76d39ad2d94344fdc41b7b15e325e4902404733f0c17ba451aa2905760386",
+      "size": 16192
+    },
+    {
+      "name": "Extensions/external_extensions.json",
+      "sha256": "a68cafd7d78d5c671c2560656653f2a4d83ab66d87a8728356a88fb1f477b3e6",
+      "size": 99
+    },
+    {
+      "name": "ffmpeg.dll",
+      "sha256": "89c0fe8f93d64ed4a5e9e0ecb89e744482cbfe73c132790db1b994963dc08fc2",
+      "size": 3131200
+    },
+    {
+      "name": "icudtl.dat",
+      "sha256": "38b249954e25346833f6ea1a142422b9fe4578b6c47aa0da2e1cc42a27dbe23b",
+      "size": 12271232
+    },
+    {
+      "name": "Installer/copilot_setup.exe",
+      "sha256": "51410c18df01c5a0607f92ac927b99af664ef43986a6bbd2fd64bc12d4a2e837",
+      "size": 104776
+    },
+    {
+      "name": "learning_tools.dll",
+      "sha256": "acfb92671f9787cd34d2effd64531554dad2052bf9f7d0cad8c91ba86686ca58",
+      "size": 1318768
+    },
+    {
+      "name": "Locales/af.pak",
+      "sha256": "ac02a0510bdb1d24f0ad1e7bf0dbfffc69d8479edfe09013675a0318a56baddb",
+      "size": 1135914
+    },
+    {
+      "name": "Locales/am.pak",
+      "sha256": "b2b769cf0832f6ec535ca6ce0e36046d16984bfccc79961bf32be142c3a93dec",
+      "size": 1677472
+    },
+    {
+      "name": "Locales/ar.pak",
+      "sha256": "0e76becd657b7374d0b19e00184384f0f9a31a114a024a151b4f54d8ef17f51c",
+      "size": 1747056
+    },
+    {
+      "name": "Locales/as.pak",
+      "sha256": "e736ce3be40f6da1e3091b68f94dc6d72dd7425b10e0f5abd5aee483f59204b4",
+      "size": 2478298
+    },
+    {
+      "name": "Locales/az.pak",
+      "sha256": "6b6309f4deda482549475503b50fa633046260aa7f9d893c64a678fbd24c4669",
+      "size": 1307868
+    },
+    {
+      "name": "Locales/bg.pak",
+      "sha256": "439e8f20afc2808560eb371914d48da52ba1d4da5c6538912a36f369e116a934",
+      "size": 1957360
+    },
+    {
+      "name": "Locales/bn-IN.pak",
+      "sha256": "e169671d843998a587b887760081045463f636de95760e4c36aff84019cf2c03",
+      "size": 2565795
+    },
+    {
+      "name": "Locales/bs.pak",
+      "sha256": "1a7b146115d0fd53fc3ebae106e64884d066b673d58d90d1345eb4495e1049e2",
+      "size": 1217016
+    },
+    {
+      "name": "Locales/ca-Es-VALENCIA.pak",
+      "sha256": "5b174b82dd9fde7c938dc805a75a8eac362db946191c06fe80ef226678f91467",
+      "size": 1274820
+    },
+    {
+      "name": "Locales/ca.pak",
+      "sha256": "77d7b003ac519564ef40dfd589308428d68d375f4a03feba19d6a956753e0ad5",
+      "size": 1276152
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_af.pak",
+      "sha256": "5d2d23f02b3c4e5bd1729f5d16c4112382d399873d4b99aebdc50cab10e6557f",
+      "size": 64519
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_am.pak",
+      "sha256": "683f634f72304eecbaa5efea10028121ce09e24d45fcc7477edab2206ee3b4ae",
+      "size": 94265
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ar.pak",
+      "sha256": "8112003cdb13edae3778693f2a1af2a53ef9c433a79a70d26c536d7329852976",
+      "size": 91377
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_as.pak",
+      "sha256": "53b18f3740b95f56842997806e4c44e19f52dd414164da4ac42e29f06ab8a83c",
+      "size": 140498
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_az.pak",
+      "sha256": "9760b8e11de0702c76abd15dc517ad9033660273a2eef911f2ddb2bab82d2cdc",
+      "size": 72517
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_bg.pak",
+      "sha256": "72116ac57bf495fd67be902ca5e976ad52064150f0287ecff80348ce264ecd2c",
+      "size": 106973
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_bn-IN.pak",
+      "sha256": "91ec7bee65af1fb44311058cced81634affb7150b0835a276d7c81a848e99847",
+      "size": 147004
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_bs.pak",
+      "sha256": "41565b271c4404b0a0ed27574e62bf192a04cac89f482a9c9eaa5c9468371bdf",
+      "size": 67134
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ca-Es-VALENCIA.pak",
+      "sha256": "213ccb146566cbb48be26af7a812270564d99690e55eb4b3eb304b26e86bad46",
+      "size": 70714
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ca.pak",
+      "sha256": "94924239eaf7155078279e27f5b7fb66ab56adf1d1bad5265f582672d1d24f7e",
+      "size": 70504
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_cs.pak",
+      "sha256": "757d008c191b9043d0239479c5c503ab7c4b2c6071de1ff389c8cbffc7a56a41",
+      "size": 68720
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_cy.pak",
+      "sha256": "187a3d2da8edbcbdbf8ac2c3e46e2cd7797c0a8302e76724870b926ad265b770",
+      "size": 68868
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_da.pak",
+      "sha256": "5a29a9dbb1bd61d63fb40b73c44b4ad0e59e70055e85b22c8256d891374dc27b",
+      "size": 64027
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_de.pak",
+      "sha256": "cc3d1dccebdc478738a93c0a9149850887cff18d623e358a0512e068d5ddf78a",
+      "size": 71432
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_el.pak",
+      "sha256": "b6f14f7d02fdf30d18806731eaa3bdf016cf649f4618532c646762035bfd53ef",
+      "size": 121093
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_en-GB.pak",
+      "sha256": "146dd51abbb02ca0ebd61660c6260981280c871b1a7c2a4ff904feccc61b7b42",
+      "size": 58980
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_en-US.pak",
+      "sha256": "645de36838aad3c2ceba9b38cb2b2e7cc5535958d9f24d537a6d974aab198b42",
+      "size": 58336
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_es-419.pak",
+      "sha256": "9b2ae32eb3611c839085c50c678e25e1032d90ee5cec7e5fd87a0b6b5bc6489d",
+      "size": 69037
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_es.pak",
+      "sha256": "c88e432403753748e551778ca3b270f1b25da6ec3341d3764245e8c02a2fc30c",
+      "size": 68842
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_et.pak",
+      "sha256": "693d32ff052ca230e80a1bfce9b063969cc532ce9176ff5d687893bd33dc9355",
+      "size": 62942
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_eu.pak",
+      "sha256": "ea03838adaa48dc81e3a4ad1b1ed33c5a7a852d566d01ea6b6fcbfe322a8f594",
+      "size": 64853
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_fa.pak",
+      "sha256": "689d35e95046684a3f2ea6a534978b6cabca715f9ad398693a66f2f877c9356c",
+      "size": 100742
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_fi.pak",
+      "sha256": "745d5128ee75677429f62e159e5d81f7ad6cbb9791bd4e628d66c8e1cdf4722f",
+      "size": 66304
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_fil.pak",
+      "sha256": "b5c376cf4d77d54a0a6fd221a62b38e902d3d202ececb1f64b39cbd0fb35a62b",
+      "size": 72147
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_fr-CA.pak",
+      "sha256": "f5232090ab105d851aac94275069a6317c49cff6945c814cd619382c83e97673",
+      "size": 76018
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_fr.pak",
+      "sha256": "853422287e6ef73d8f08fdb9869ea5c3d44bddf3654e5b3d86389302cbdcffbd",
+      "size": 75505
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ga.pak",
+      "sha256": "7aa40f46f685f724f92bbe767830427704f5039a77e0f77f084857a08a647d4c",
+      "size": 75538
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_gd.pak",
+      "sha256": "5cd8b6b5bff6b44a85c1486d3e854b9cae91dde3900d6818cd51836656b5de86",
+      "size": 77328
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_gl.pak",
+      "sha256": "214691adfc1cc4c31b11bfd4fe07dd012474dcb6560ef56478559a22e87c67f6",
+      "size": 67261
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_gu.pak",
+      "sha256": "b1ff2f090207595e1ff77f3043ac8d473163d5269e8396ff4146ca4d6e926589",
+      "size": 141953
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_he.pak",
+      "sha256": "9e8abe557d609b89d822c0356875f1ad7b901e36ec5918d58da482e79be2b13c",
+      "size": 81599
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_hi.pak",
+      "sha256": "023c5412b1ce5a528ba8ede87918be52b654b71ac8575378197af333df0e79ad",
+      "size": 138988
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_hr.pak",
+      "sha256": "ef9d64931aeff13ba1fbcc00c63c55aae44cdfc5e2c9d8ebe87e73a4a2eb3320",
+      "size": 67672
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_hu.pak",
+      "sha256": "dbf861de377a2e36d510de55962ea4fe4de90f1b78d2267834d55310aca2cd86",
+      "size": 72462
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_id.pak",
+      "sha256": "5a8199ab7856213c7ff76162f640ea86338a0622c26707a4fd096bc5817fd9f0",
+      "size": 64203
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_is.pak",
+      "sha256": "5d12b2cfc318dfe71332d120b38f7ca4591912f75f30cf1abe369650bbf3d720",
+      "size": 68192
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_it.pak",
+      "sha256": "f26687fee7dc52a936f058051dc7d018db730d1239a118f5b482128a9fba5983",
+      "size": 68646
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ja.pak",
+      "sha256": "9a738bb06996bb050c8c92f7c322b4e4799c4bd8069850004c894d079d60b23e",
+      "size": 83044
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ka.pak",
+      "sha256": "b416020083a64c54cdb9d02de02561a62bcc9e463864ee208eeaeab39ca2c12d",
+      "size": 149615
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_kk.pak",
+      "sha256": "eed7129486386d5012a3320d1680a12804e4e5ecde93a8b747b5dde8654fdc35",
+      "size": 110266
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_km.pak",
+      "sha256": "6634b3bd08824d95b3b9ff043c89c68c527fc1334e38885f869731845b8148de",
+      "size": 150697
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_kn.pak",
+      "sha256": "1d1271ef3d80c80b2f9a97e04107d064c13157979806430c8761b64db5058525",
+      "size": 153268
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ko.pak",
+      "sha256": "2e2d7b53beb788ef433910980a5aeb5f6d00b8c5e321e8a80b07324af3ca9498",
+      "size": 71721
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_kok.pak",
+      "sha256": "9f86ce24d2874df4a043124c3750818c1e1b3c293d69b1950195f9ed89d6bbe6",
+      "size": 132731
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_lb.pak",
+      "sha256": "8c056f74d8c4099e111661b6b2edf4beb4f66b44b58a56e7498b89c7c124dd6a",
+      "size": 69375
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_lo.pak",
+      "sha256": "68277689f99bc6692b2d7c9569e6ae24b91861b283e68c0e8304a25946c90e3a",
+      "size": 136518
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_lt.pak",
+      "sha256": "5d8e62641c0114f2fcd944a3ace8ff9a20f30dbbcbf159890acc1c01730b322e",
+      "size": 71734
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_lv.pak",
+      "sha256": "633caf76083f9ae4e33fd9d9ee9a9a41ed20b74baf19efae30c234611809b63a",
+      "size": 69145
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_mi.pak",
+      "sha256": "91fb0857b9274297ab7a76aaaadf7c870299cfae0c82a7a968aea6ebc7ac6299",
+      "size": 69989
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_mk.pak",
+      "sha256": "69b6571ada49ed69c6181c83c75c453e4bc4d266a734ecf2f38162fa7658d525",
+      "size": 108406
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ml.pak",
+      "sha256": "1976397e83b49bf9883f47ff2e8d8ca69ce980ec8190a07c35da90cf5527d420",
+      "size": 169845
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_mr.pak",
+      "sha256": "afca750a50196edd4da1d915827b81aaa7324b2b9a0fe6dd5d6cefdcfaadeb7e",
+      "size": 142694
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ms.pak",
+      "sha256": "67afc76333cceb69b161e9278b1d9018c8ff15e9f469d6844d3aef24e14cb31a",
+      "size": 66494
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_mt.pak",
+      "sha256": "3544e0fe24de475f2e93342bd5439df05031ed902c3cdc13730181fd83259aaa",
+      "size": 72051
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_nb.pak",
+      "sha256": "82c41935d021599082404cc0ff844961c48518a998e10a4585c8f105146676e2",
+      "size": 62415
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ne.pak",
+      "sha256": "7145197a7ec6786cf04b686bb3de40613a2c080864b84d5d83204c1fb3f457a6",
+      "size": 146746
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_nl.pak",
+      "sha256": "0f741e42b6f682e102325c480ab827d03115befc474ff32e2a4a0b9c91743a67",
+      "size": 67151
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_nn.pak",
+      "sha256": "304ac88bad092b2816395dfd69983eac9873b771c814702f5fd143ebcdb2670d",
+      "size": 62268
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_or.pak",
+      "sha256": "c2e66006288a0397df4cdd1950c1a4d3d8eac18c24ce8bdadeced59893a30a8f",
+      "size": 152940
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_pa.pak",
+      "sha256": "8580a16c15a70fc200747ba0573c6f4a1342028f8b8dcce1eb0595557bdf4338",
+      "size": 145823
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_pl.pak",
+      "sha256": "ac55b499e594701c7794c7cad06854c0b54b581e9502a80058694551ae9317aa",
+      "size": 74025
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_pt-BR.pak",
+      "sha256": "081ca59baf0247ee6e1696532dbf4d6be90addfa6fdd57ada7afad80333786bf",
+      "size": 67478
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_pt-PT.pak",
+      "sha256": "ce88aa85216fdd121450e6ca6f7e3c2617f00a82775b08d89c68130caa9d3e38",
+      "size": 69721
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_qu.pak",
+      "sha256": "f2c8b005cd8de00428528b38ebb25560b836b8eefaf8cf8d0f53c199581c74a7",
+      "size": 69701
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ro.pak",
+      "sha256": "7b30df4e014afc7f2184a824954f364aec3ffe6bdcee5c1a6971081727ec51b6",
+      "size": 70614
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ru.pak",
+      "sha256": "3b6abfc4f1c8746c00ef12ea663dde5604b8e283341085599e3f3d8e4553a642",
+      "size": 108600
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_sk.pak",
+      "sha256": "0cff8469188f5f44f82c523ebe5457ae6e5f2b49203cae5947e908ec243ff02e",
+      "size": 70164
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_sl.pak",
+      "sha256": "6973d08a57138d9f5157de1b00a0acb052a9d9e351d980d9f3d96a67b5fe4ec7",
+      "size": 67867
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_sq.pak",
+      "sha256": "e518fd5cb845d99f2e747e7fc8600de67c144ca1aba86318f8444cfd5e1c6cf1",
+      "size": 69676
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_sr-Cyrl-BA.pak",
+      "sha256": "1266420cf25904006b03b7a4be1877c144378ff247d2686815bc64054176524f",
+      "size": 104470
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_sr-Latn-RS.pak",
+      "sha256": "f4f37272413671900e236ca44500d60801b09ae21529feb783b77cf12612389b",
+      "size": 67889
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_sr.pak",
+      "sha256": "71383e5a3bf119a0475349e43398969dec402ef7c5af36042241bd7b5a5fa74d",
+      "size": 106105
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_sv.pak",
+      "sha256": "cc86a12203f289921721100983918c1d2905a2f8025518418ba6dec7248bf87d",
+      "size": 63482
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ta.pak",
+      "sha256": "e49642521a7a7bb8339ddb9d235ca658e85b85afd01c5edd872cc3c0eeb380e1",
+      "size": 165019
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_te.pak",
+      "sha256": "4cdb588d81792f07dd44994666a142c3dd8fd8b9eb1949691fd36921c2791625",
+      "size": 151986
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_th.pak",
+      "sha256": "d79589312baf84f7f73bfecd8b6acb0d7d7b3ee88dd4533afc33e1cbc43d71cc",
+      "size": 134104
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_tr.pak",
+      "sha256": "360aee55cae8727457021279b7455eb2c622994bb05d60f9f7fe2eb7b2243ead",
+      "size": 69191
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_tt.pak",
+      "sha256": "1a5a42f7ad860c2a6fac5260bef866f7e3ec9c116eaefa690c47b689f51dbc9f",
+      "size": 105515
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ug.pak",
+      "sha256": "d71dc6fdb857d8903499919884541c6b58f628b90c01a758463d28dc74b8e285",
+      "size": 106513
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_uk.pak",
+      "sha256": "394d1c29aff565c545d36818af86ea933f183d2624ab38b54cbcb5fe981014e8",
+      "size": 104907
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_ur.pak",
+      "sha256": "eb85ace3b4aeff8b4816ab7c3bb454fda9fefda2ecadb31191af382280637ccc",
+      "size": 102871
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_vi.pak",
+      "sha256": "24ee70e88fbbb429f5a2e937fd710c5aa807a2ede546bb9f459029ba220c7836",
+      "size": 79247
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_zh-CN.pak",
+      "sha256": "9cdacdbbaf952287d3ae65b45ecb26272c58cc6a8e793f5d8cfa556bb5b05a45",
+      "size": 55466
+    },
+    {
+      "name": "Locales/copilot_overlay_strings_zh-TW.pak",
+      "sha256": "1df57db405ee2a1bb42febaa05b1e4d48358c8bf351ba21502cf61f073dd7aa8",
+      "size": 57662
+    },
+    {
+      "name": "Locales/cs.pak",
+      "sha256": "cc99dcb1650890649f7e16b0ea550b4fd4ef3012745fb0da6610e0ace325dcf9",
+      "size": 1270755
+    },
+    {
+      "name": "Locales/cy.pak",
+      "sha256": "923d55b219f54a0cd52ff5a3cf0fe31def04536e30bdb41e936065d532e149ea",
+      "size": 1263763
+    },
+    {
+      "name": "Locales/da.pak",
+      "sha256": "84cd2069dd0636f2da7e2c8bd665e1eb55642243d0ccdad86f5bfbfdd76ac175",
+      "size": 1138185
+    },
+    {
+      "name": "Locales/de.pak",
+      "sha256": "80820663945c860a1ac2f4062e3519e8c2d9b4c48abe1bf9f3d577205026bc50",
+      "size": 1269853
+    },
+    {
+      "name": "Locales/el.pak",
+      "sha256": "1174d034d57c784efa97382b78ff4d0d684b167b0d637520ee6e6dce53bbb11b",
+      "size": 2161833
+    },
+    {
+      "name": "Locales/en-GB.pak",
+      "sha256": "f1a0fb9d3a8913a0d15642b2f165229e55b373fc39921d39a63e475293143333",
+      "size": 1034637
+    },
+    {
+      "name": "Locales/en-US.pak",
+      "sha256": "834dc67c95178ad776819f2d101d741c1f14143593fa02d5467ab6c99ddc2409",
+      "size": 1013428
+    },
+    {
+      "name": "Locales/es-419.pak",
+      "sha256": "0df2e059cb47e2cd00dc2e646df241073f64462b66bdfed08a8d0c506ebd1bd5",
+      "size": 1261019
+    },
+    {
+      "name": "Locales/es.pak",
+      "sha256": "374e17a3c2b85518def9b75f1bd1994aa942926f38813dc99c133787475c47a3",
+      "size": 1261752
+    },
+    {
+      "name": "Locales/et.pak",
+      "sha256": "19da9aabd101b7bd25a6d0a8cd40956dd4808561c8d7e489b710ccc5d496ec8c",
+      "size": 1126642
+    },
+    {
+      "name": "Locales/eu.pak",
+      "sha256": "8e29eed67394fa5764adfe3726af489a3292adafb7586936a2d0468575ab91d3",
+      "size": 1170447
+    },
+    {
+      "name": "Locales/fa.pak",
+      "sha256": "d30026a3d7231ab81784005ee3da2012ba0184fe8bbc96e1bd741911da7598e6",
+      "size": 1763999
+    },
+    {
+      "name": "Locales/fi.pak",
+      "sha256": "da651b16658026ff3cf2fab59331e0e821019efacfd8450c594f0169d4d3fb37",
+      "size": 1176481
+    },
+    {
+      "name": "Locales/fil.pak",
+      "sha256": "5545c245b2f77188498ea58b6f32b8f1bc71c9b2931e21471734b996b157c215",
+      "size": 1269133
+    },
+    {
+      "name": "Locales/fr-CA.pak",
+      "sha256": "63fec918ad305f1781350527173240a4d5cf97d11938de827eadd7c53c4be3f4",
+      "size": 1356825
+    },
+    {
+      "name": "Locales/fr.pak",
+      "sha256": "f0912a9ddc8040fa0ef17bc6d0ebae2929e208c7732d85d49854143d60ea4be3",
+      "size": 1344188
+    },
+    {
+      "name": "Locales/ga.pak",
+      "sha256": "da6d2533e1facfb5fb6085d19a675252b8bc0103877437fbaead29b383526211",
+      "size": 1354211
+    },
+    {
+      "name": "Locales/gd.pak",
+      "sha256": "09b19687649934793de46a2c58c96e8d15de24fa74ceb1435327ddf24af3daf2",
+      "size": 1430893
+    },
+    {
+      "name": "Locales/gl.pak",
+      "sha256": "4672ebacdaa697833c32a9dea7d9783ca9bee1740f57f0a0af37f3b2c4d044db",
+      "size": 1206037
+    },
+    {
+      "name": "Locales/gu.pak",
+      "sha256": "ebb74c6dd2b237769c24f8a21713bfde801b03e42a0a5b86d1115e267fd76c26",
+      "size": 2429374
+    },
+    {
+      "name": "Locales/he.pak",
+      "sha256": "daf31db091197af0122a8b71686a5880afcad2349aeadbc7799aa26ff9c338e0",
+      "size": 1467375
+    },
+    {
+      "name": "Locales/hi.pak",
+      "sha256": "75e74741f8679f41075e835f78fd98a2b94440f2362e8402929be7a4faa4170b",
+      "size": 2422714
+    },
+    {
+      "name": "Locales/hr.pak",
+      "sha256": "c55f874009b877cebace58e4646dfa38cfdbcad3bbbd54349e6107bb29069c0b",
+      "size": 1232204
+    },
+    {
+      "name": "Locales/hu.pak",
+      "sha256": "d905425eea6354750e36892d8f0025bb28d66d872fc9fb1bc0aae9590bdf1d3b",
+      "size": 1299845
+    },
+    {
+      "name": "Locales/id.pak",
+      "sha256": "6a1723a907ceeb33712becd56d17c4350b5a531d1ecddc3506c2e6e0f6badb1c",
+      "size": 1110610
+    },
+    {
+      "name": "Locales/is.pak",
+      "sha256": "fbba51f6fea0e20e3b3e728123f9b570aa35f4f4c2cb7d39c2a40f2555e8d4e9",
+      "size": 1193769
+    },
+    {
+      "name": "Locales/it.pak",
+      "sha256": "2fd3289530c4911098f80866e6fe14906e027953f21d0f0734f2e255e163eafd",
+      "size": 1242589
+    },
+    {
+      "name": "Locales/ja.pak",
+      "sha256": "058f255143aa964b286d52b4d99602cfc2baeced4f462443ac7c49842ef94880",
+      "size": 1448695
+    },
+    {
+      "name": "Locales/ka.pak",
+      "sha256": "24f95cf78b33b390753d24f34dc4025e8ece14ab5763814e98e9ce53c62b9565",
+      "size": 2710214
+    },
+    {
+      "name": "Locales/kk.pak",
+      "sha256": "9bafe9e2cf0d703f33f7c3a0ad139d2d488c48ee0fe6ac24be7387fe794aa638",
+      "size": 1915262
+    },
+    {
+      "name": "Locales/km.pak",
+      "sha256": "cfcfcaf9d1e139911ac2ee14709982704d361ffd2eb64beaacd9cbfb685b7cd0",
+      "size": 2606845
+    },
+    {
+      "name": "Locales/kn.pak",
+      "sha256": "38f34338d9888f3957f4510c06fa547a96c5ef7004c1b5d1da239d72cc80d1f3",
+      "size": 2718405
+    },
+    {
+      "name": "Locales/ko.pak",
+      "sha256": "3bfaf6592dccff7ccdf2f53a51dd5945fc4bdf14538669c0a84e9c738b0ec4cc",
+      "size": 1219612
+    },
+    {
+      "name": "Locales/kok.pak",
+      "sha256": "bebfb7f82d18a96954265342011b419decdba475bf74703082ecdf8d2455f709",
+      "size": 2341088
+    },
+    {
+      "name": "Locales/lb.pak",
+      "sha256": "368d3af9b98c6a100e40ffcbc05232af5388a90f47a0b8c1d944c863c108508c",
+      "size": 1226168
+    },
+    {
+      "name": "Locales/lo.pak",
+      "sha256": "5ff911a015f27d1635d1eb9db3ef4ca084e6304d916311051102692a46e82a99",
+      "size": 2367438
+    },
+    {
+      "name": "Locales/lt.pak",
+      "sha256": "ef78ef386b2daa35ea65211b1a14d80e75d9f61555e8c6b206a81ba0ec2cfdd3",
+      "size": 1290198
+    },
+    {
+      "name": "Locales/lv.pak",
+      "sha256": "144f32c2fb906b7ff41e4685a71b008ae16a54e2470d87b08398c47e518cd481",
+      "size": 1254828
+    },
+    {
+      "name": "Locales/mi.pak",
+      "sha256": "18f58c86ec755aed2b3ffd92c1c4e6c9b7d6be3c68623a3e757420bc9c990e3d",
+      "size": 1225961
+    },
+    {
+      "name": "Locales/mk.pak",
+      "sha256": "9c68849f40d409733d9a3c123bfcdbf432d4f2a3be38619228e076a6f7037d7d",
+      "size": 1952814
+    },
+    {
+      "name": "Locales/ml.pak",
+      "sha256": "d07b69e36383a40eec79a349399086e705a5345ce753484515182668a763e72b",
+      "size": 2978404
+    },
+    {
+      "name": "Locales/mr.pak",
+      "sha256": "7a93a381ef4f38057e25a7dd4c8b8b427c972b3cb8e67c883ca3c48e3b0dbd9c",
+      "size": 2450941
+    },
+    {
+      "name": "Locales/ms.pak",
+      "sha256": "fbf9fa30a0312cbcc312b870d4a880730b9c4560eea5ae4150e05dcc1f509400",
+      "size": 1146771
+    },
+    {
+      "name": "Locales/mt.pak",
+      "sha256": "61f26a847a42ba4e09e63855d950276ace196577f248af90cc8f4962309fc981",
+      "size": 1311709
+    },
+    {
+      "name": "Locales/nb.pak",
+      "sha256": "0fbc2b8d49c77fe13c52a55e54384a0398ac06bab9f5386c6bca50a8513da04b",
+      "size": 1106855
+    },
+    {
+      "name": "Locales/ne.pak",
+      "sha256": "c7b98a72dfd0aeae267172df0365a14e14573c37230cf19bd5d869ebe44bee87",
+      "size": 2597496
+    },
+    {
+      "name": "Locales/nl.pak",
+      "sha256": "d4d1f1d34ff809851a79b55b88eba4bf8552f874ae6f41375007dafa5986185e",
+      "size": 1186441
+    },
+    {
+      "name": "Locales/nn.pak",
+      "sha256": "46526de1de86a4c6055d50e254ea9cf6b2ce3d2a8e1bdb933edd4dc3e7bb38aa",
+      "size": 1112126
+    },
+    {
+      "name": "Locales/or.pak",
+      "sha256": "1e67c9798b197a14d7991eeb35883057f6d4c4e242aebae4abd2578626e18f4b",
+      "size": 2701546
+    },
+    {
+      "name": "Locales/pa.pak",
+      "sha256": "ab19fe4c1d4336486d5d96019a092908490ecfe676e668b2cbe33957231e00ae",
+      "size": 2471275
+    },
+    {
+      "name": "Locales/pl.pak",
+      "sha256": "282b9c87d16848f969e84451e8ecd327a235c14d88e6942a4ab36ad4ed1d753f",
+      "size": 1321159
+    },
+    {
+      "name": "Locales/pt-BR.pak",
+      "sha256": "4ffdde7b619555d3c3034bc00e9da9d2270208d24ef8267df9613d9ac69db548",
+      "size": 1219023
+    },
+    {
+      "name": "Locales/pt-PT.pak",
+      "sha256": "b48f995f646a532f3c996beb391d197e69fb4ccf382e4107ff7611beeacc86c3",
+      "size": 1257417
+    },
+    {
+      "name": "Locales/qu.pak",
+      "sha256": "76bc2403e0b3beb12cdf0fde136da52691aec99efc3322bd53f33702979913dc",
+      "size": 1262935
+    },
+    {
+      "name": "Locales/ro.pak",
+      "sha256": "6dc4a4628aeb7680bec9fadeff0ed4eae375c61c64968b0bc08207569724bf01",
+      "size": 1272762
+    },
+    {
+      "name": "Locales/ru.pak",
+      "sha256": "a332d378ab194ef9a91470c4e4aeb34e16a7aea921daea135eb6ea0eae5a0c9f",
+      "size": 2000583
+    },
+    {
+      "name": "Locales/sk.pak",
+      "sha256": "33b0c095e6f763260f332de219188bf8c6fe85bda86afecbf1abe89eb97a3303",
+      "size": 1295742
+    },
+    {
+      "name": "Locales/sl.pak",
+      "sha256": "8ac502082bbf4811d3bf0f240bd8f991553d493b5b5bbb7d139e1761350d00b1",
+      "size": 1228973
+    },
+    {
+      "name": "Locales/sq.pak",
+      "sha256": "c854fb40cbe58b48ca8ab2bfeb9af979cfb8e74c0509b66ddfe5f51084ed2d56",
+      "size": 1245906
+    },
+    {
+      "name": "Locales/sr-Cyrl-BA.pak",
+      "sha256": "f7207dc227b658b1e3c147655e14c02e73b2c472b40c7558cfd52b1099ad606b",
+      "size": 1893643
+    },
+    {
+      "name": "Locales/sr-Latn-RS.pak",
+      "sha256": "1d0cdde13677afc0c57df1c0b387cf55c406f29e8268a3fa5b95644086a68496",
+      "size": 1221987
+    },
+    {
+      "name": "Locales/sr.pak",
+      "sha256": "c00d0de04e18e80959a79a73ddef7739b2cfd7d37ef48499d9a7222dd923dd30",
+      "size": 1912323
+    },
+    {
+      "name": "Locales/sv.pak",
+      "sha256": "a6ab30ad30d45294327ee5809aec7cb162e943a548ecc0b114fbc158e64f8ee8",
+      "size": 1139298
+    },
+    {
+      "name": "Locales/ta.pak",
+      "sha256": "4eea05d376afd6b4e78d537edc20965a9511c68bd4f007005b5c9f060b768d46",
+      "size": 2962907
+    },
+    {
+      "name": "Locales/te.pak",
+      "sha256": "152efa041a52d33bf69afa3623e41f083820522329075de3805200d2f7f8372b",
+      "size": 2677914
+    },
+    {
+      "name": "Locales/th.pak",
+      "sha256": "8c25d17d8428de2a17074721c334b8b31e18a7d8f23a130f6d10527faf5c0701",
+      "size": 2341223
+    },
+    {
+      "name": "Locales/tr.pak",
+      "sha256": "5dc7c66bb776eb906965c3b7ee049c44c1350b88011b6b248ba9ec7da46526f3",
+      "size": 1220874
+    },
+    {
+      "name": "Locales/tt.pak",
+      "sha256": "7cbcb413fd1cbe93cb9d76d2d3bc7d3963fc9c5fb6f4966ccb32c916e58a67ee",
+      "size": 1929967
+    },
+    {
+      "name": "Locales/ug.pak",
+      "sha256": "d2f2961356e02637833cab305d076149b0a0a0b4f4430a13c612cca8e0352c03",
+      "size": 1864433
+    },
+    {
+      "name": "Locales/uk.pak",
+      "sha256": "d4658a66f83a8cdfdc00cc0579d43d6e6ef9d202921c85da873217e99aa62e0a",
+      "size": 1965343
+    },
+    {
+      "name": "Locales/ur.pak",
+      "sha256": "7e96e2a66350e13ef444cf4da86de28a8df7fa6683f9a91a5495ccd1b5d468ca",
+      "size": 1782923
+    },
+    {
+      "name": "Locales/vi.pak",
+      "sha256": "6e240a664996895b59c305cd879026909b27daf1afd8ac3e02dc9f115bb149f1",
+      "size": 1394784
+    },
+    {
+      "name": "Locales/zh-CN.pak",
+      "sha256": "ea53ee2128d9d422c9b3627025ede53fbcb9fafc01c044d6f9f43937b5401969",
+      "size": 971903
+    },
+    {
+      "name": "Locales/zh-TW.pak",
+      "sha256": "14ba4d05b0849bda7a0b8040888300a3eb27a702931435f2d7f5a42171be29b3",
+      "size": 1005524
+    },
+    {
+      "name": "MEIPreload/manifest.json",
+      "sha256": "44844cf3dde6e80087ae0e6bf0d9326d7ef7d23326d24ac83af0850be26923d2",
+      "size": 238
+    },
+    {
+      "name": "MEIPreload/preloaded_data.pb",
+      "sha256": "c6070a157b4e28d16fbccbd233e93846ddb070c85e1a1bc64469b7a5f1424fad",
+      "size": 8254
+    },
+    {
+      "name": "microsoft_shell_integration.dll",
+      "sha256": "3cff9ff481f07f0bb2a7ec162b34978ae82fae6f19cb2c15c3fc6353e6d79147",
+      "size": 468808
+    },
+    {
+      "name": "mip_core_gn.dll",
+      "sha256": "bad744541e4f5031343a505c0a6e66ae1dcec94e8fca6be63867fce46e9cd3d0",
+      "size": 8640328
+    },
+    {
+      "name": "mscopilot.exe",
+      "sha256": "9054061fcaad7c497ea9dd209ff6d5b8507fd7c7f870be4c17d90dec975247c4",
+      "size": 4872520
+    },
+    {
+      "name": "msedge.dll",
+      "sha256": "3044a78c1082a84842adc9ce5e6976653b78de79feae08293cf9a2b800b36934",
+      "size": 385818440
+    },
+    {
+      "name": "msedge.dll.sig",
+      "sha256": "ba00e9c0fd3cd2818d20dcfb7e36b26fc5d3e56bf3908f5c098843290db93462",
+      "size": 1389
+    },
+    {
+      "name": "msedge_100_percent.pak",
+      "sha256": "577c02ab406809a2ebd1745392aea195562109103e8733cd05ce2db86b5684ba",
+      "size": 1174286
+    },
+    {
+      "name": "msedge_200_percent.pak",
+      "sha256": "3c5402b6980cc6a53f3697e7968a45093bffea587249fa58b5a86b95f788fd7f",
+      "size": 1863219
+    },
+    {
+      "name": "msedge_elf.dll",
+      "sha256": "4b396e4290d103b170a83b0fb8508b35543330e3bb2583400d5365849379aa9f",
+      "size": 4210504
+    },
+    {
+      "name": "msedge_renderer.dll",
+      "sha256": "613db80255187b1f4ec4e6d846b90ddeb7f00773067fae12edc0afd4dad94089",
+      "size": 243343176
+    },
+    {
+      "name": "msedge_wer.dll",
+      "sha256": "dd93ce8d46cd7ae44e2347cac1696df3edc0d78d368563430737b5c97ea0575c",
+      "size": 125768
+    },
+    {
+      "name": "msedgewebview2.exe",
+      "sha256": "4699bf05eb100018afb577dc4ee8eefa4768b27bb44da5fe4c82ca48542bab59",
+      "size": 4775792
+    },
+    {
+      "name": "msedgewebview2.exe.sig",
+      "sha256": "77b906197af27a4e9c312ae807ffa288e907fe0dffed63516b81bece62c03325",
+      "size": 1389
+    },
+    {
+      "name": "mspdf.dll",
+      "sha256": "8ed3c03a595f5d1923c4c0fa4c53e0f9e20a44e8eff8b3ef53be767eaf2a789f",
+      "size": 19154240
+    },
+    {
+      "name": "msvcp140.dll",
+      "sha256": "32a9d1f4c9d8044d2f03514111a9c4e8007176fb31ed8dbf4a6a99894e4a6f76",
+      "size": 653576
+    },
+    {
+      "name": "msvcp140_codecvt_ids.dll",
+      "sha256": "ef59b48e232d851ed0c582ae5112774be9188aa2446515e6f2e636fc84d158fc",
+      "size": 41224
+    },
+    {
+      "name": "notification_helper.exe",
+      "sha256": "de5c34f535bbeaf44d9d4dc8e13578688279914bf34418a6962c3025ebd1b5b2",
+      "size": 3026248
+    },
+    {
+      "name": "oneauth.dll",
+      "sha256": "058b43c6072e28301d0955583a3fa63ff06070b2b6bb14f13f0202ce5585875d",
+      "size": 6686024
+    },
+    {
+      "name": "oneds.dll",
+      "sha256": "3ecc7a07539d93c7c1823991aa745049e5d8b60670f09ecd20a2b1280d94b24c",
+      "size": 3650888
+    },
+    {
+      "name": "onnxruntime.dll",
+      "sha256": "a86227352cf986e5da6a1abdfdc14c62cf24c9a2a45e9f6b6dc05dbe5f639d4c",
+      "size": 11673456
+    },
+    {
+      "name": "onramp.dll",
+      "sha256": "fa5a7be249d5e309523c50f586d3252db9736694231b29ec62a6b3861d7e8b18",
+      "size": 479088
+    },
+    {
+      "name": "PdfPreview/PdfPreviewHandler.dll",
+      "sha256": "c2dc4f25bc18d6c65694d37af5891f0a008d59a0d536dce56e852ec16d59e51f",
+      "size": 266096
+    },
+    {
+      "name": "platform_experiences_helper.exe",
+      "sha256": "25d5b0f261b38a0d51dddd1b04d37a269a4794de7944b1e22126e7cb3ed2054f",
+      "size": 3349360
+    },
+    {
+      "name": "prefs_enclave_x64.dll",
+      "sha256": "257d7caf2ad0ed71ce036c72724853d30e8c510971d2b0c2357d92eca7076aed",
+      "size": 116456
+    },
+    {
+      "name": "resources.pak",
+      "sha256": "c56f4a239bf77a98c43832157a363c3c66aed63ad94e27916bb7024db63f7106",
+      "size": 37616195
+    },
+    {
+      "name": "show_third_party_software_licenses.bat",
+      "sha256": "3e867e263b64592b2dad5c334b6aa46d0bb46a20aa0db01c5ff08c707c3e148d",
+      "size": 270
+    },
+    {
+      "name": "telclient.dll",
+      "sha256": "73bebfb0bf3b2bd82e66e206e97eda540fd6171d44294ed2cd1f3fb093334cf2",
+      "size": 4375368
+    },
+    {
+      "name": "textInputMethod.sccd",
+      "sha256": "f88664c021237bbc0299b5ae3f5686b915e3007bf2902be8186ad847476447bf",
+      "size": 18615
+    },
+    {
+      "name": "Trust Protection Lists/manifest.json",
+      "sha256": "de864bf0ab8abacfba536d4e9764eca658f903bd2457f955e128c4ee181c7e58",
+      "size": 132
+    },
+    {
+      "name": "Trust Protection Lists/Mu/Advertising",
+      "sha256": "231be4e0be45f588b161634c816b9a5a49f530c0dcb55461d37715a94482dca1",
+      "size": 19889
+    },
+    {
+      "name": "Trust Protection Lists/Mu/Analytics",
+      "sha256": "bba2063d20d70f4ab06dc2ae04c2564cc2b8c631b6dab68248957dbdf107fdd2",
+      "size": 4036
+    },
+    {
+      "name": "Trust Protection Lists/Mu/CompatExceptions",
+      "sha256": "5b462316a51c918d0bae95959bf827cb9c72bbd84ffb0e43b750aa91fbf3ba53",
+      "size": 689
+    },
+    {
+      "name": "Trust Protection Lists/Mu/Content",
+      "sha256": "9a63f38e22b8573cbd47a4ef7b67ccb0934b87239e075c5cfafc7a1014e340c6",
+      "size": 4486
+    },
+    {
+      "name": "Trust Protection Lists/Mu/Cryptomining",
+      "sha256": "bdee796bf07922c152d770cd5928955f1b12c12515c4db6fc0ab8d2ad0c44c4e",
+      "size": 552
+    },
+    {
+      "name": "Trust Protection Lists/Mu/Entities",
+      "sha256": "f6e93c83d9e3cfdff064535647cee76fc85aa1c86fd22a93dcf3d2c377346d94",
+      "size": 69999
+    },
+    {
+      "name": "Trust Protection Lists/Mu/Fingerprinting",
+      "sha256": "05b29240a28bb75b4535d558edc510eb92df0ac27e9502498b99cdbc576b8298",
+      "size": 1113
+    },
+    {
+      "name": "Trust Protection Lists/Mu/LICENSE",
+      "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+      "size": 35147
+    },
+    {
+      "name": "Trust Protection Lists/Mu/Other",
+      "sha256": "2b4a47b82cbe70e34407c7df126a24007aff8b45d5716db384d27cc1f3b30707",
+      "size": 34
+    },
+    {
+      "name": "Trust Protection Lists/Mu/Social",
+      "sha256": "4955c3e7f56641a4ae0ce9c79b4ceee4b21733b0f6dedc980bf8d822a792eba2",
+      "size": 754
+    },
+    {
+      "name": "Trust Protection Lists/Mu/TransparentAdvertisers",
+      "sha256": "d2cd0bef5f45daf490c53e705d6f67dfe12390c72a00efa6f5117432bd8edb8c",
+      "size": 105
+    },
+    {
+      "name": "Trust Protection Lists/Sigma/Advertising",
+      "sha256": "5c62ee354070033dba1bad40dcde115a81db45943b2274fae7059a5aa5c61d33",
+      "size": 21511
+    },
+    {
+      "name": "Trust Protection Lists/Sigma/Analytics",
+      "sha256": "d303be86132f8d7131941d41736694c2e29647ebaeccb38c0976fe66616ec8af",
+      "size": 3349
+    },
+    {
+      "name": "Trust Protection Lists/Sigma/Content",
+      "sha256": "70c295600066e9d3feeacd6bfc735bbcac6243694e4259477822d3db252729e1",
+      "size": 5938
+    },
+    {
+      "name": "Trust Protection Lists/Sigma/Cryptomining",
+      "sha256": "696e930706b5d391eb8778f73b0627ffc2be7f6c9a3e7659170d9d37fc4a97b5",
+      "size": 32
+    },
+    {
+      "name": "Trust Protection Lists/Sigma/Entities",
+      "sha256": "a5409d2c6a8cbd9339a95a5e09fcaedd4546a49d47fc4ebeda2d8749cfc66987",
+      "size": 131834
+    },
+    {
+      "name": "Trust Protection Lists/Sigma/Fingerprinting",
+      "sha256": "5306139881e81eebffd97de016130fdbb04e3ae976d94ad7a74e5dee63fbafcd",
+      "size": 2307
+    },
+    {
+      "name": "Trust Protection Lists/Sigma/LICENSE",
+      "sha256": "44071e0fcffb9a9a32e8fa7010bb18dbc41afd0b176f81bf700b15b638a88a51",
+      "size": 66
+    },
+    {
+      "name": "Trust Protection Lists/Sigma/Other",
+      "sha256": "2b4a47b82cbe70e34407c7df126a24007aff8b45d5716db384d27cc1f3b30707",
+      "size": 34
+    },
+    {
+      "name": "Trust Protection Lists/Sigma/Social",
+      "sha256": "28ac79097cf67587a228fdfe4746a1a9b31dae94d5a63bb3fcaa82443d69e7af",
+      "size": 3434
+    },
+    {
+      "name": "Trust Protection Lists/Sigma/Staging",
+      "sha256": "f90f4cb0976a046e93978971b58fba24bc93b0129e8612fdd0e5646a1bebed22",
+      "size": 1361
+    },
+    {
+      "name": "Trust Protection Lists/trust_protection_lists.bin",
+      "sha256": "bfceac1ea10e376b91e2e158d4cd90b4f25882567a2dfb774c3350b0d44496ed",
+      "size": 241960
+    },
+    {
+      "name": "unified_copilot_telemetry.dll",
+      "sha256": "3f526fa74d5d4b8c70474548fe59c0e35742ee8cfeed9020c264eb4772e8ee31",
+      "size": 1823080
+    },
+    {
+      "name": "v8_context_snapshot.bin",
+      "sha256": "f7662a8ef5e836d1b9359546291bb7bcccbdad3aafea0ddc20328546c283559c",
+      "size": 726072
+    },
+    {
+      "name": "vccorlib140.dll",
+      "sha256": "cf1e9baf7b4ca15d97c053078f0532591f0e6777027eef161b58911a3c08fc29",
+      "size": 360712
+    },
+    {
+      "name": "vcruntime140.dll",
+      "sha256": "d2770fc6277e50532427ab6ecc3bc2a2a9a90176b45ae1be2af9e8bebe6c0c83",
+      "size": 188720
+    },
+    {
+      "name": "vcruntime140_1.dll",
+      "sha256": "86906607b38b6f3bc78d320beb3434343b3dace802e74c215eb2c44e2d493c2e",
+      "size": 60168
+    },
+    {
+      "name": "vk_swiftshader.dll",
+      "sha256": "17d564dbbdb0fb0aa08ff2c17383aba3085ef8add5dd97ac1043316b0aaa9a25",
+      "size": 4608840
+    },
+    {
+      "name": "vk_swiftshader_icd.json",
+      "sha256": "32d83ff113fef532a9f97e0d2831f8656628ab1c99e9060f0332b1532839afd9",
+      "size": 106
+    },
+    {
+      "name": "vulkan-1.dll",
+      "sha256": "cf176cec86efa45c98e242a7d0f0ba72b45627a72105636fce520791e719454e",
+      "size": 979824
+    },
+    {
+      "name": "wdag.dll",
+      "sha256": "098f11e8ebdc922ad77c9a5bb617140eb8b79b6630328a2a106d385e3373b66e",
+      "size": 255816
+    },
+    {
+      "name": "webview2_integration.dll",
+      "sha256": "6965a862a186b5b1ffa64867a2415da3e7a9675d8b7f831168c5359c61c506ee",
+      "size": 31560
+    },
+    {
+      "name": "WidevineCdm/_platform_specific/win_x64/widevinecdm.dll",
+      "sha256": "2360c54f61052019ff9ae89700b45f2a7376eedddd3ac8de16476b721ed0e1c9",
+      "size": 23000232
+    },
+    {
+      "name": "WidevineCdm/_platform_specific/win_x64/widevinecdm.dll.sig",
+      "sha256": "bf1bb4fc900e9c6beae120cbfd6950dea8c22f66045b6291d3dc78ee142c738e",
+      "size": 1389
+    },
+    {
+      "name": "WidevineCdm/LICENSE",
+      "sha256": "20de375707692099b3132084695377ce5fec0aec05813dedcce094b8eda44386",
+      "size": 473
+    },
+    {
+      "name": "WidevineCdm/manifest.json",
+      "sha256": "111bce5d5de27a54b71f1bf909cfef1c984025e8219e3460547a239e7f78959e",
+      "size": 1005
+    }
+  ]
+}

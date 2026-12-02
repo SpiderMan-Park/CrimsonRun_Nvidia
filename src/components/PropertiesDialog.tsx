@@ -36,8 +36,9 @@ export function PropertiesDialog(props: { game: Game; tab?: Tab }) {
   const [env, setEnv] = createSignal<EnvVar[]>(props.game.env.map((v) => ({ ...v })));
   const [saveDir, setSaveDir] = createSignal<string | null>(props.game.saveDir);
   const [backupSaves, setBackupSaves] = createSignal(props.game.backupSaves);
+  const gameSaves = store.hostOs === "windows" && /(?:^|[\\/])(?:Crimson|Scarlett(?:-RTX5060)?)\.exe$/i.test(props.game.executable);
   const [suggestions] = createResource(
-    () => (tab() === "saves" ? props.game.id : null),
+    () => (!gameSaves && tab() === "saves" ? props.game.id : null),
     (id) => api.suggestSaveLocations(id).catch((): SaveLocation[] => []),
   );
   const [saving, setSaving] = createSignal(false);
@@ -339,6 +340,13 @@ export function PropertiesDialog(props: { game: Game; tab?: Tab }) {
           </Match>
 
           <Match when={tab() === "saves"}>
+            <Show when={!gameSaves} fallback={
+              <div class="field">
+                <span class="field-label">{translate("Save folder")}</span>
+                <span class="settings-folder-path">{saveDir() ?? translate("Not set")}</span>
+                <span class="field-description">{translate("Wait for the game to finish saving before you quit. Backups contain only progress already written to disk.")}</span>
+              </div>
+            }>
             <div class="field">
               <span class="field-label">{translate("Save folder")}</span>
               <div class="input-row">
@@ -401,6 +409,7 @@ export function PropertiesDialog(props: { game: Game; tab?: Tab }) {
               </Show>
             </div>
 
+            </Show>
             <div class="setting-card">
               <Switch
                 label={translate("Back up saves automatically")}

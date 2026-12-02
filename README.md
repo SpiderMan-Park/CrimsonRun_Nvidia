@@ -1,69 +1,146 @@
 # CrimsonRun Nvidia
 
 <p align="center">
-  <img src="assets/logo.png" alt="CrimsonRun 标志" width="420">
+  <img src="assets/logo.png" width="340" alt="CrimsonRun">
 </p>
 
-CrimsonRun 是一款本地游戏启动器。将游戏所在的文件夹添加到库中，即可从同一处启动游戏、查看游玩记录、检查文件和备份存档。默认界面为简体中文，可在「设置 → 常规 → 语言」切换语言。
+**Windows x64 上的 GTA VI 1.0.2.1 键鼠试玩客户端。玩家只需提供完整的游戏本体。**
 
-仓库根目录是 CrimsonRun 启动器，[Crimson 引擎](engine/) 是 Crimson 引擎的独立 Rust 工作区。启动器与引擎分别按各自目录中的 MIT 和 GPL-3.0-or-later 许可证发布。
+单文件客户端 `CrimsonRun.exe` 内置融合引擎、三档画质推荐、着色器与管线预热工具，以及离线运行库。首次启动和游玩都无需另装 SDK、下载 DLL 或配置手柄。
 
-## 快速上手
+[开始游玩](#开始游玩) · [画质与帧率](#画质与帧率) · [键鼠操作](#键鼠操作) · [预热](#预热) · [存档与恢复](#存档与恢复) · [从源码构建](#从源码构建)
 
-1. 打开 CrimsonRun，点击「添加游戏」，或把游戏文件夹拖进窗口。
-2. 检查识别结果。需要单独启动器或兼容程序的游戏，在「可执行文件」中选择该程序，并在「启动参数」中填写它需要的选项。
-3. 点击「添加到游戏库」，打开游戏页面并点击「启动」。
+## 开始游玩
 
-Windows 游戏可在 Windows 上直接启动。macOS 和 Linux 上的 Windows 游戏需要安装 Wine。Xbox 主机程序需要相应平台或可用的兼容环境。CrimsonRun 会调用你选定的可执行程序。
+1. 把 `CrimsonRun.exe` 放在 `game_scarlett_master.exe` 旁边，双击 `CrimsonRun.exe`。也可以从别处运行客户端，再点「快速启动 → 选择游戏目录」。
+2. 保留「自动推荐」，点「启动游戏」。首次进入时按游戏提示完成初始化。
+3. 进入 3D 场景后，等游戏完成一次保存再退出。要提前编译用过的渲染管线，可在下次启动前运行[预热](#预热)。
 
+电脑需要支持 AVX2 的处理器，以及支持 D3D12、Shader Model 6.6 和网格着色器的显卡与驱动。游戏目录和用户数据目录都需要写入权限。
 
-Windows 便携版可从已有的同版本游戏目录中启动。内置的引擎、键位和 NVIDIA 插帧组件由构建时提供的本地文件决定。启动器也会识别游戏目录中已有的执行器和运行组件。
+**找不到游戏？** 请选择直接包含 `game_scarlett_master.exe`、`MicrosoftGame.config`、`data.rpf`、`common.rpf` 和 `shaders.rpf` 的目录。请保留游戏的完整文件结构。
 
-## 主要功能
+### 客户端会写入什么
 
-- **游戏库** · 搜索、收藏、隐藏、排序，以及记录游玩时长和最近活动。
-- **文件检查** · 快速检查文件是否存在及大小是否匹配。完整检查使用 BLAKE3 校验文件内容。可以在游戏正常运行时记录一份文件基准。
-- **病毒扫描** · 调用本机杀毒软件检查游戏的可执行文件和脚本。
-- **存档备份** · 可通过 Ludusavi 数据库查找常见存档位置。在首次启动前和每次游玩后备份，也可同步到指定文件夹。
-- **游戏详情与封面** · 可配置 SteamGridDB、IGDB 和 Discord。
-- **启动选项** · 支持工作文件夹、环境变量、启动方案、桌面快捷方式和 `crimsonrun://play/<游戏 ID>` 链接。
+| 组件 | 何时使用 |
+| --- | --- |
+| `Crimson.exe` | 客户端在游戏目录释放并校验内置引擎。已识别的旧版会在启动时更新。遇到来源不明的同名文件，客户端会保留它并提示冲突。 |
+| WebView2 | 优先使用系统已有的兼容版本。缺少时从内置微软离线包解压到 `%LOCALAPPDATA%\CrimsonRun\runtime`。首次解压约需 1.4 GiB 可用空间，之后约占 946 MiB。 |
+| NVIDIA Streamline 和 VC++ x64 | 启用插帧时解压到游戏目录的 `crimson-nvidia-fg-runtime`，逐文件校验。无需修改系统 DLL。 |
 
-## 构建
+日常从 `CrimsonRun.exe` 启动。游戏资源包保持原样，存档、个人设置和图形缓存由本机生成。可在「设置 → 关于」查看内置组件和许可证。
 
-需要稳定版 [Rust](https://rustup.rs/) 和 [Bun](https://bun.sh/) 1.4。Windows 需要 Visual Studio 的 C++ 桌面开发工具和 WebView2，macOS 需要 Xcode 命令行工具。Linux 构建依赖见下方贡献指南。
+## 画质与帧率
 
-```sh
-bun install --frozen-lockfile
-bun run dev
-bun run build
-```
+| 档位 | 主机模式 | 输出目标 | 纹理 | 默认原生帧率上限 |
+| --- | --- | --- | --- | --- |
+| 低 | Series S | 1080p | 大纹理减半 | 30 FPS |
+| 中 | Series X | 1080p | 中等 | 40 FPS |
+| 高 | Series X | 1440p | 完整 | 60 FPS |
 
-`bun run dev:web` 可在浏览器中打开包含示例游戏的开发界面。打包结果位于 `target/release/bundle`。Windows x64 也可用 `bun run tauri build --no-bundle` 生成独立程序。
+自动推荐会检查当前显存预算、内存余量、处理器和屏幕，并参考相同引擎与驱动下的游玩记录。8 GB 显卡通常选低档。高档通常需要 16 GB 显存、32 GB 内存、12 个逻辑处理器和 1440p 屏幕。手动选档优先。
 
-在 Windows 上构建带引擎的启动器时，先在本地打包引擎：
+- **调帧率**　在「快速启动 → 游戏设置 → 画面与帧率」选择跟随档位、30、40、60 FPS 或不限。单独改上限可以保留自动选档，下次启动生效。
+- **看帧率**　右上角的 FPS 只统计实际渲染的帧，ms 是每帧平均耗时。插帧生效时会另显示 `FG ×2` 等倍率。按 `F3` 临时切换简洁、显示显存或隐藏。
+- **试插帧**　三档默认关闭插帧和光追。NVIDIA 插帧需要受支持的显卡和 Series S 模式。客户端未内置 DLSS 超分组件或第三方解锁器。
+
+**30、40、60 FPS 都是上限。** 复杂场景或显存不足时，实际帧率可能低于 30 FPS。游戏可动态缩放场景分辨率，表中的输出目标指最终画面尺寸。
+
+## 键鼠操作
+
+鼠标始终控制视角。打开菜单或切出窗口时自动释放光标。实体手柄输入已屏蔽。游戏仍可能显示「控制器」页签，控制方案中的按键提示会随绑定更新。
+
+| 默认操作 | 键鼠输入 |
+| --- | --- |
+| 移动、奔跑 | `W A S D`、`Ctrl` |
+| 瞄准、开火 | 鼠标右键、鼠标左键 |
+| 确认、返回 | `Shift` 或 `Enter`、`R` 或 `Backspace` |
+| 上下载具、掩护 | `F`、`Q` |
+| 驾驶时加速、制动、纵向倾斜 | `W`、`S`、`1` / `2` |
+| 地图、暂停 | `V`、`Esc` |
+
+在「键位绑定」中可修改 20 项输入。每项最多两个键，同一个键只能分给一项。鼠标灵敏度和反转垂直轴在「游戏设置 → 鼠标与视角」中调整。更改在下次启动时生效。
+
+## 预热
+
+**先玩一次，再选「常用管线」。** 退出游戏，打开「快速启动 → 着色器与管线预热」，选择范围并点「开始预热」。
+
+| 范围 | 会编译哪些管线 |
+| --- | --- |
+| 常用管线 · 推荐 | 以往游玩时实际绘制过的管线 |
+| 全部已知管线 | 本机记录过且能够编译的全部组合，包括已创建但还没绘制过的管线，可能耗时数小时 |
+
+两种模式都会扫描整个着色器包，复用兼容的缓存。暂停后再次开始，已完成的记录仍可复用。初次运行没有管线记录时，先进入一次 3D 场景。
+
+预热主要减少首次编译造成的卡顿。新场景仍可能需要新管线，部分着色器暂时无法转换。更新驱动或引擎后，部分缓存可能需要重建。重建缓存不会清除进度。
+
+## 存档与恢复
+
+**游戏负责保存进度，启动器负责备份已经写入磁盘的文件。** 在序章到达第一个自动保存点前，剧情槽可能显示为零。点「立即备份」无法强制游戏保存当前位置。
+
+- **查看或备份**　在「快速启动 → 存档设置」查看剧情槽和实际路径。自动备份默认开启，首次启动前备份已有存档，之后每次退出时备份有变化的内容。每款游戏保留最近 20 份，可另选一个目录存放副本。
+- **恢复进度**　先退出游戏，在备份列表选中时间，点「恢复 → 恢复这份备份」。客户端先校验所选副本，再备份当前文件。恢复会一并替换游戏内设置。
+- **从旧版升级**　如果新目录尚不存在，且游戏库已登记同款游戏的旧版存档，客户端会核对后复制一次并保留原档。新安装不会自行读取其他引擎的进度。
+
+| 数据 | 默认位置 |
+| --- | --- |
+| 当前 GTA VI 存档 | `%LOCALAPPDATA%\crimson\data\7952987A\saves` |
+| 本地备份 | `%APPDATA%\CrimsonRun\saves\<游戏库 ID>` |
+| 启动器设置与游戏库 | `%APPDATA%\CrimsonRun` |
+| 自定义键位 | 游戏目录的 `controller-bindings.ini` |
+| 着色器与管线缓存 | `%LOCALAPPDATA%\crimson\fusion\cache` |
+
+`CRIMSON_DATA_DIR` 指定游戏数据根目录，相对路径以游戏目录为准。`CRIMSONRUN_DATA_DIR` 指定启动器数据目录，包含游戏库、设置和本地备份。
+
+## 从源码构建
+
+本节面向开发者。仓库保存源码、校验清单和打包脚本。单文件客户端及第三方运行库的二进制包不提交到 Git。
+
+### 准备依赖
+
+在 Windows x64 上安装 Visual Studio C++ 桌面生成工具、Rust MSVC 工具链、Bun 1.4 和 Python 3。启动器使用稳定版 Rust，引擎使用 [engine/rust-toolchain.toml](engine/rust-toolchain.toml) 固定的版本。首次构建先在仓库根目录获取依赖。
 
 ~~~powershell
+bun install --frozen-lockfile
+cargo fetch --locked --target x86_64-pc-windows-msvc
 Push-Location engine
-cargo build --locked --profile diag --features diagnostics -p crimson
-Pop-Location
-python tools/build_crimson_portable.py --local-engine engine/target/diag/crimson.exe
-bun run tauri build --no-bundle
+try { cargo fetch --locked --target x86_64-pc-windows-msvc } finally { Pop-Location }
 ~~~
 
-[键帽打包脚本](tools/build_crimson_prompts.py) 和[NVIDIA 运行库打包脚本](tools/build_nvidia_runtime.py) 使用本地输入。游戏文件、运行库、缓存以及生成的打包资源存放在 Git 之外。详情见[引擎资源说明](engine/docs/asset-policy.md)。
+准备与下列清单匹配的官方文件。打包脚本按文件大小和 SHA-256 校验。VC++ 库取自 Visual Studio 的 x64 Redist 目录。
 
-## 数据位置
-
-| 系统 | 游戏库、设置和备份 |
+| 构建输入 | 文件清单 |
 | --- | --- |
-| Windows | `%APPDATA%\CrimsonRun` |
-| macOS | `~/Library/Application Support/CrimsonRun` |
-| Linux | `$XDG_DATA_HOME/CrimsonRun`，默认 `~/.local/share/CrimsonRun` |
+| WebView2 Fixed Version 158.0.4370.45 x64 CAB | [下载地址与校验值](src-tauri/assets/webview2-x64.json) |
+| Visual C++ x64 CRT 目录 | [3 个微软运行库文件](src-tauri/assets/vc-runtime.json) |
+| NVIDIA Streamline 2.14.16 x64 目录 | [6 个 NVIDIA 文件](src-tauri/assets/nvidia-streamline-2.14.16.json) |
 
-可用 `CRIMSONRUN_DATA_DIR` 指定其他数据目录。有关网络请求和本地数据的说明，请参阅 [隐私说明](PRIVACY.md)。
+### 打包与验证
 
-## 项目文档
+把下面三个变量改为本机路径，在仓库根目录执行。
 
-- [贡献指南](CONTRIBUTING.md)
-- [更新日志](CHANGELOG.md)
-- [MIT 许可证](LICENSE)
+~~~powershell
+$webview = 'D:\redist\Microsoft.WebView2.FixedVersionRuntime.158.0.4370.45.x64.cab'
+$crt = 'D:\redist\x64\Microsoft.VC145.CRT'
+$streamline = 'D:\redist\Streamline'
+
+python -X utf8 tools/build_offline_runtime.py "$webview" "$crt"
+python -X utf8 tools/build_nvidia_runtime.py "$streamline"
+.\tools\build_fusion.ps1
+~~~
+
+输出为 `target\release\crimsonrun.exe`。脚本以离线模式构建引擎和客户端，检查前端、源码指纹与内置组件。缺少发行组件时会中止构建。
+
+~~~powershell
+python -X utf8 tools/build_crimson_portable.py --verify-release
+cargo test --locked --offline --workspace -- --test-threads=1
+Start-Process .\target\release\crimsonrun.exe -ArgumentList '--check-offline-runtime' -Wait -PassThru
+~~~
+
+最后一项会强制使用私有 WebView2，并在临时目录校验插帧组件。无需启动游戏。只调试界面可运行 `bun run dev:web`，页面使用演示数据。
+
+## 源码与许可
+
+- 启动器采用 [MIT](LICENSE)。融合引擎位于 [engine/](engine/)，采用 [GPL-3.0-or-later](engine/LICENSE)。
+- 引擎沿用 VIctory-NVIDIA 的模块名，整合 foxhound、Darner 和 Leonida 的相关实现。见[移植内容](engine/README.md)、[上游提交](engine/UPSTREAM.json)、[第三方说明](engine/THIRD_PARTY_NOTICES.md)和[作者名单](engine/CREDITS.md)。
+- [隐私说明](PRIVACY.md) · [贡献指南](CONTRIBUTING.md) · [更新日志](CHANGELOG.md)

@@ -1,0 +1,22 @@
+{
+  "fox": {
+    "source": "https://git.gtahub.st/github/readmet3xt-lab--foxhound",
+    "head": "4114bdccdae9b98bcd95d991dd0c193a959fd694",
+    "snapshot": "https://git.gtahub.st/github/readmet3xt-lab--foxhound/src/commit/4114bdccdae9b98bcd95d991dd0c193a959fd694"
+  },
+  "victory": {
+    "source": "https://git.gtahub.st/github/trustno1-coder--VIctory-NVIDIA",
+    "head": "b97efa7676fd67da32f7a4e55cf846034b6c117c",
+    "snapshot": "https://git.gtahub.st/github/trustno1-coder--VIctory-NVIDIA/src/commit/b97efa7676fd67da32f7a4e55cf846034b6c117c"
+  },
+  "leonida": {
+    "source": "https://git.gtahub.st/github/ubiquitarianism--leonida",
+    "head": "40ac04183322840c953fc120eb9bcba9b6cfb7f5",
+    "snapshot": "https://git.gtahub.st/github/ubiquitarianism--leonida/src/commit/40ac04183322840c953fc120eb9bcba9b6cfb7f5"
+  },
+  "darner": {
+    "source": "https://github.com/tyr0nsur/Darner",
+    "head": "321e1ad39f8e98d4f2d23a5dac9e795c4966ea2b",
+    "snapshot": "https://github.com/tyr0nsur/Darner/tree/321e1ad39f8e98d4f2d23a5dac9e795c4966ea2b"
+  }
+}

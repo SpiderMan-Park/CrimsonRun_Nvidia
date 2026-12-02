@@ -5,8 +5,8 @@ import SlidersHorizontal from "lucide-solid/icons/sliders-horizontal";
 import { createEffect, createMemo, createResource, createSignal, For, Show } from "solid-js";
 import { api, errorText, fileUrl } from "../lib/api";
 import { translate, type Message } from "../lib/i18n";
-import { recommendedCrimsonOptions, rememberCrimsonMode, rememberedCrimsonMode, crimsonImageLabel, crimsonPlanLabel } from "../lib/crimsonLaunch";
-import { importCrimson, launch, setDialog, stop, store, verify } from "../lib/store";
+import { crimsonModeLabel, crimsonTextureLabel, recommendedCrimsonOptions, rememberCrimsonMode, rememberedCrimsonMode, crimsonImageLabel, crimsonPlanLabel } from "../lib/crimsonLaunch";
+import { importCrimson, openCrimsonPage, launch, setDialog, stop, store, verify } from "../lib/store";
 import type { Game, CrimsonMode, CrimsonStatus } from "../lib/types";
 import { FolderInput, FolderOpen, Monitor, Play, RefreshCw, ScanSearch, Square, TriangleAlert } from "./icons";
 import { FadeImage } from "./GameArt";
@@ -16,11 +16,17 @@ import { Menu } from "./ui/Menu";
 import { CrimsonLaunchOptionsDialog } from "./CrimsonLaunchOptionsDialog";
 
 const reasons: Record<CrimsonStatus["reason"], Message> = {
-  smallerVram: "The Series S path reduces graphics load on GPUs below 12 GB.",
-  smoothness: "The Series S path with 2× frame generation prioritizes motion smoothness.",
-  stableQuality: "Recent play on this PC met the frame time target in Series X.",
-  unsupportedGpu: "This GPU does not support NVIDIA frame generation in Crimson.",
-  noGpu: "A compatible Direct3D 12 hardware adapter could not be detected.",
+  incomplete: "Some hardware details are missing. A conservative preset is selected.",
+  smallGpu: "Below 10 GB of VRAM, Series S leaves more space for the scene.",
+  budget: "Windows has limited the dedicated video memory budget.",
+  hostLimit: "Processor count or installed memory limits this preset.",
+  memoryPressure: "Available RAM or remaining commit is low. Close other apps and recheck.",
+  displaySize: "The selected output fits this display.",
+  midRange: "The current memory budget and processor support a 1080p target.",
+  ampleResources: "The display and available memory suit dynamic 1440p.",
+  measured: "The last comparable scene met the frame time target.",
+  recentSlow: "Recent scene frame times were long. Prefer a lighter preset.",
+  recentFailure: "The last comparable run failed after loading began.",
 };
 
 const hardwareRequirements: Record<CrimsonStatus["requirements"]["blockers"][number], Message> = {
@@ -32,8 +38,9 @@ const hardwareRequirements: Record<CrimsonStatus["requirements"]["blockers"][num
 
 const modes = [
   { id: "auto", label: "Automatic" },
-  { id: "smooth", label: "Smoothness" },
-  { id: "native", label: "Image quality" },
+  { id: "low", label: "Low" },
+  { id: "medium", label: "Medium" },
+  { id: "high", label: "High" },
   { id: "custom", label: "Custom" },
 ] as const;
 
@@ -89,25 +96,26 @@ export function CrimsonLaunchView(props: { game: Game | null; hidden: boolean })
   });
   const libraryBanner = () => fileUrl(props.game?.artwork.banner ?? props.game?.artwork.cover);
   const installBanner = () => fileUrl(details()?.banner);
-  const choices = () => details()?.customOptionsAvailable ? modes : modes.filter(({ id }) => id !== "custom");
+  const choices = () => modes;
   const saved = () => props.game?.crimsonLaunchOptions;
   const customReady = () => {
     const options = saved();
     const data = details();
-    return !!options && !!data?.customOptionsAvailable && options.frameGeneration <= data.frameGenerationLimit;
+    return !!options && !!data?.customOptionsAvailable && !options.mfgUnlocker
+      && options.frameGeneration <= data.frameGenerationLimit;
   };
   const selectedOptions = () => {
     const data = details();
     if (!data) return undefined;
-    switch (mode()) {
+    const id = mode();
+    switch (id) {
+      case "low": case "medium": case "high": return data.presets[id];
       case "custom": return saved();
-      case "smooth": return data.smoothOptions;
-      case "native": return data.qualityOptions;
       case "auto": return recommendedCrimsonOptions(data);
     }
   };
   createEffect(() => {
-    if (details() && mode() === "custom" && !customReady()) chooseMode("auto");
+    if (details() && (!choices().some(({ id }) => id === mode()) || (mode() === "custom" && !customReady()))) chooseMode("auto");
   });
   const starting = () => !!store.launching[gameId()];
   const running = () => !!store.running[gameId()];
@@ -185,7 +193,7 @@ export function CrimsonLaunchView(props: { game: Game | null; hidden: boolean })
               {(options) => (
                 <p class="crimson-active-plan">
                   <Show when={mode() === "auto"}>{translate("Automatic")}{" · "}</Show>
-                  <Show when={mode() === "custom"}>{translate("Custom")}{" · "}</Show>
+                  {crimsonModeLabel(mode() === "auto" ? details()?.recommendedMode ?? "auto" : mode())}{" · "}
                   {crimsonPlanLabel(options())}
                 </p>
               )}
@@ -299,18 +307,18 @@ export function CrimsonLaunchView(props: { game: Game | null; hidden: boolean })
                 <Button size="sm" icon={<SlidersHorizontal />} disabled={busy() || !details()?.customOptionsAvailable}
                   title={details()?.customOptionsAvailable ? undefined : translate("Custom configurations require the Crimson bundled with this launcher.")}
                   onClick={() => setConfiguring(true)}>
-                  {translate("Launch options")}
+                  {translate("Game settings")}
                 </Button>
               </Show>
             </header>
-            <Show when={props.game && details()} fallback={
+            <Show when={details()} fallback={
               <p class="crimson-empty-note">
-                {translate(props.game ? "Detecting hardware…" : "Choose a game folder to see its recommended settings.")}
+                {translate("Detecting hardware…")}
               </p>
             }>
               {(data) => (
                 <>
-                  <fieldset class="crimson-switch" data-custom={data().customOptionsAvailable || undefined}
+                  <fieldset class="crimson-switch" data-custom={true}
                     aria-label={translate("Launch configuration")} disabled={blocked() || busy() || status.loading}>
                     <For each={choices()}>
                       {(option) => (
@@ -345,14 +353,13 @@ export function CrimsonLaunchView(props: { game: Game | null; hidden: boolean })
                       <>
                         <div class="crimson-recommendation">
                           <div class="crimson-preset-line">
-                            <strong>{crimsonPlanLabel(options())}</strong>
-                            <Show when={mode() === "auto"}><span>{translate("Recommended")}</span></Show>
+                            <strong>{crimsonModeLabel(mode() === "auto" ? data().recommendedMode : mode())} · {translate(options().console === "seriesS" ? "Series S" : "Series X")}</strong>
+                            <span>{translate("Recommended")} · {crimsonModeLabel(data().recommendedMode)}</span>
                           </div>
-                          <Show when={mode() === "auto"}>
-                            <p>{translate(reasons[data().reason])}</p>
-                          </Show>
+                          <p>{translate(reasons[data().reason])}</p>
                         </div>
                         <dl class="crimson-profile-specs">
+                          <div><dt>{translate("Textures")}</dt><dd>{crimsonTextureLabel(options())}</dd></div>
                           <div>
                             <dt>{translate("Image processing")}</dt>
                             <dd>{crimsonImageLabel(options())}</dd>
@@ -363,13 +370,17 @@ export function CrimsonLaunchView(props: { game: Game | null; hidden: boolean })
                               ? translate("NVIDIA {count}× after warm-up", { count: options().frameGeneration })
                               : translate("Off")}</dd>
                           </div>
-                          <Show when={options().frameRateLimit > 0}>
-                            <div>
-                              <dt>{translate("Render frame rate limit")}</dt>
-                              <dd>{options().frameRateLimit} FPS</dd>
-                            </div>
-                          </Show>
+                          <div>
+                            <dt>{translate("Render frame rate limit")}</dt>
+                            <dd>{options().frameRateLimit ? options().frameRateLimit + " FPS" : translate("Unlimited")}</dd>
+                          </div>
                         </dl>
+                        <Show when={props.game}>
+                          <div class="crimson-launch-links">
+                            <button type="button" onClick={() => openCrimsonPage("diagnostics")}>{translate("Prepare shaders & pipelines")} ›</button>
+                            <button type="button" onClick={() => openCrimsonPage("keyboard")}>{translate("Key bindings")} ›</button>
+                          </div>
+                        </Show>
                         <Show when={!blocked() && options().frameGeneration > 1 && !data().frameGenerationAvailable}>
                           <p class="crimson-runtime-note">{translate("NVIDIA components are prepared on the first launch with frame generation.")}</p>
                         </Show>
@@ -379,11 +390,14 @@ export function CrimsonLaunchView(props: { game: Game | null; hidden: boolean })
                   <Show when={!props.hidden && configuring() && data().customOptionsAvailable}>
                     <CrimsonLaunchOptionsDialog
                       gameId={gameId()}
-                      initial={saved() ?? selectedOptions() ?? recommendedCrimsonOptions(data())}
+                      initial={selectedOptions() ?? recommendedCrimsonOptions(data())}
+                      previous={customReady() ? saved() ?? undefined : undefined}
+                      custom={mode() === "custom"}
                       recommended={recommendedCrimsonOptions(data())}
                       hardware={data()}
-                      onUse={() => {
-                        chooseMode("custom");
+                      onUse={(custom) => {
+                        if (custom) chooseMode("custom");
+                        void refetch();
                         setConfiguring(false);
                       }}
                       onClose={() => setConfiguring(false)}
@@ -416,6 +430,9 @@ export function CrimsonLaunchView(props: { game: Game | null; hidden: boolean })
                     <Show when={pc().gpu?.dedicatedBytes}>
                       {(memory) => <dd class="crimson-hardware-detail">{translate("{memory} dedicated VRAM", { memory: gib(memory()) })}</dd>}
                     </Show>
+                    <Show when={pc().gpu?.budgetBytes}>
+                      {(n) => <dd class="crimson-hardware-detail">{translate("Windows budget {memory}", {memory: gib(n())})}</dd>}
+                    </Show>
                   </div>
                   <div>
                     <dt>{translate("Processor")}</dt>
@@ -427,6 +444,8 @@ export function CrimsonLaunchView(props: { game: Game | null; hidden: boolean })
                   <div>
                     <dt>{translate("System memory")}</dt>
                     <dd>{pc().memoryBytes ? gib(pc().memoryBytes) : translate("Not detected")}</dd>
+                    <Show when={pc().availableBytes}>{(n) => <dd class="crimson-hardware-detail">{translate("Available {memory}", { memory: gib(n()) })}</dd>}</Show>
+                    <Show when={pc().commitBytes}>{(n) => <dd class="crimson-hardware-detail">{translate("Commit headroom {memory}", { memory: gib(n()) })}</dd>}</Show>
                   </div>
                   <div>
                     <dt><Monitor />{translate("Display")}</dt>

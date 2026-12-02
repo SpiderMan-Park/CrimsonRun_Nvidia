@@ -10,7 +10,8 @@ export function rememberedCrimsonMode(gameId: string): CrimsonMode {
   try {
     const mode = localStorage.getItem(launchModeKey(gameId))
       ?? localStorage.getItem("crimsonrun.scarlett.mode." + gameId);
-    if (mode === "custom" || mode === "smooth" || mode === "native") return mode;
+    // Old presets carried incompatible GPU defaults. Refresh the recommendation.
+    if (mode === "custom" || mode === "low" || mode === "medium" || mode === "high") return mode;
   } catch {
     // The application can still launch with its recommendation.
   }
@@ -33,7 +34,8 @@ export function selectedCrimsonMode(game: Game): CrimsonMode {
 }
 
 export function recommendedCrimsonOptions(status: CrimsonStatus): CrimsonLaunchOptions {
-  return status.recommendedMode === "smooth" ? status.smoothOptions : status.qualityOptions;
+  const id = status.recommendedMode;
+  return status.presets[id];
 }
 
 export function crimsonPlanLabel(options: CrimsonLaunchOptions): string {
@@ -46,6 +48,19 @@ export function crimsonPlanLabel(options: CrimsonLaunchOptions): string {
 
 export function crimsonImageLabel(options: CrimsonLaunchOptions): string {
   if (options.console === "seriesS") return translate("In-game temporal upscaling");
-  return translate(options.seriesXOutput === "dynamic1440"
-    ? "1080–1440p dynamic · 1440p output" : "Original game output");
+  switch (options.seriesXOutput) {
+    case "performance1080": return translate("1080p output target");
+    case "dynamic1440": return translate("1080–1440p dynamic · 1440p output");
+    case "original": return translate("Original game output");
+  }
+}
+
+export function crimsonModeLabel(mode: CrimsonMode): string {
+  const names = { auto: "Automatic", custom: "Custom", low: "Low", medium: "Medium", high: "High" } as const;
+  return translate(names[mode]);
+}
+
+export function crimsonTextureLabel(options: CrimsonLaunchOptions): string {
+  return translate(options.console === "seriesS" ? "Half-size textures"
+    : options.seriesXOutput === "performance1080" ? "Medium textures" : "Full textures");
 }

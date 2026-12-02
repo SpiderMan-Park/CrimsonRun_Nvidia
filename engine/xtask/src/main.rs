@@ -34,8 +34,7 @@ fn main() -> Result<()> {
         Cmd::Policy { staged } => policy::run(&root, staged),
         Cmd::InstallHooks => {
             let status = Command::new("git")
-                .args(["config", "core.hooksPath"])
-                .arg(root.join(".githooks"))
+                .args(["config", "core.hooksPath", ".githooks"])
                 .current_dir(&root)
                 .status()
                 .context("running git")?;

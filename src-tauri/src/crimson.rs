@@ -10,10 +10,11 @@ use crimsonrun_core::model::{
 use serde::{Deserialize, Serialize};
 
 use crate::crimson_portable;
+use crimson_profiles::{Hardware, HardwareRequirement, Reason, Tier};
+#[cfg(test)]
+use crimson_profiles::{Display, GraphicsAdapter, frame_generation_limit};
 
 const ENGINES: &[&str] = crimson_portable::ENGINE_NAMES;
-const OLD_APPDATA: &str = "victory-scarlett";
-const OLD_CACHE_APPDATA: &str = "victory-scarlett-optimized";
 const TITLE: &str = "game_scarlett_master.exe";
 const SPLASH: &str = "xbs_splash.png";
 const FRAME_GEN: &str = "CRIMSON_FRAME_GEN";
@@ -27,8 +28,10 @@ const RAM_WARNING_BYTES: u64 = 31 << 30;
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Mode {
-    Smooth,
-    Native,
+    Low,
+    Medium,
+    High,
+    #[serde(alias = "smooth", alias = "native")]
     Custom,
 }
 
@@ -36,9 +39,11 @@ pub enum Mode {
 #[serde(rename_all = "camelCase")]
 pub enum ModeRequest {
     #[default]
+    #[serde(alias = "smooth", alias = "native")]
     Auto,
-    Smooth,
-    Native,
+    Low,
+    Medium,
+    High,
     Custom,
 }
 
@@ -46,41 +51,29 @@ impl ModeRequest {
     pub fn preset(self) -> Option<Mode> {
         match self {
             Self::Auto => None,
-            Self::Smooth => Some(Mode::Smooth),
-            Self::Native => Some(Mode::Native),
+            Self::Low => Some(Mode::Low),
+            Self::Medium => Some(Mode::Medium),
+            Self::High => Some(Mode::High),
             Self::Custom => Some(Mode::Custom),
         }
     }
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-enum Reason {
-    SmallerVram,
-    Smoothness,
-    StableQuality,
-    UnsupportedGpu,
-    NoGpu,
+impl From<Tier> for Mode {
+    fn from(tier: Tier) -> Self {
+        match tier {
+            Tier::Low => Self::Low,
+            Tier::Medium => Self::Medium,
+            Tier::High => Self::High,
+        }
+    }
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Display {
-    pub width: u32,
-    pub height: u32,
-    pub refresh_hz: Option<u32>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct GraphicsAdapter {
-    name: String,
-    dedicated_bytes: u64,
-    frame_generation_limit: u8,
-    #[serde(skip)]
-    device_id: [u32; 4],
-    #[serde(skip)]
-    driver: Option<i64>,
+pub struct Presets {
+    low: CrimsonLaunchOptions,
+    medium: CrimsonLaunchOptions,
+    high: CrimsonLaunchOptions,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -92,48 +85,12 @@ pub(crate) struct QualityIdentity {
     pub output: [u32; 2],
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Hardware {
-    gpu: Option<GraphicsAdapter>,
-    cpu_name: Option<String>,
-    logical_cores: usize,
-    memory_bytes: u64,
-    display: Option<Display>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-enum HardwareRequirement {
-    Avx2,
-    Direct3d12,
-    ShaderModel66,
-    MeshShaders,
-}
-
-impl HardwareRequirement {
-    fn message(self) -> &'static str {
-        match self {
-            Self::Avx2 => "The CPU does not support AVX2.",
-            Self::Direct3d12 => "No graphics adapter supports Direct3D 12 feature level 12_0.",
-            Self::ShaderModel66 => "The graphics adapter does not support Shader Model 6.6.",
-            Self::MeshShaders => "The graphics adapter does not support mesh shaders.",
-        }
-    }
-}
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct HardwareRequirements {
     blockers: Vec<HardwareRequirement>,
     low_vram: bool,
     low_system_memory: bool,
-}
-
-#[derive(Default)]
-struct GraphicsProbe {
-    adapter: Option<GraphicsAdapter>,
-    missing_requirement: Option<HardwareRequirement>,
 }
 
 #[derive(Serialize)]
@@ -150,8 +107,7 @@ pub struct Status {
     pub frame_generation_supported: bool,
     pub frame_generation_limit: u8,
     pub custom_options_available: bool,
-    pub smooth_options: CrimsonLaunchOptions,
-    pub quality_options: CrimsonLaunchOptions,
+    pub presets: Presets,
     pub recommended_mode: Mode,
     #[serde(skip)]
     pub(crate) quality_identity: Option<QualityIdentity>,
@@ -179,17 +135,6 @@ pub fn is_engine_in(folder: &Path, executable: &Path) -> bool {
         && executable.parent().is_some_and(|parent| same_path(parent, folder))
 }
 
-pub fn uses_automatic_preset(game: &Game) -> bool {
-    is_crimson(game)
-        && game.active_profile.is_none()
-        && game.launch_args.trim().is_empty()
-        && !game.env.iter().any(|var| {
-            [FRAME_GEN, GPU_PREFERENCE, STREAMLINE_DIR]
-                .iter()
-                .any(|key| same_environment_key(&var.key, key))
-        })
-}
-
 impl Status {
     pub fn machine_key(&self) -> String {
         let pc = &self.hardware;
@@ -200,44 +145,58 @@ impl Status {
 
     pub(crate) fn apply_history(&mut self, game_id: &str, runs: &crate::crimson_diagnostics::RunBook) {
         let machine = self.machine_key();
-        self.last_good = runs.last_good(game_id, &machine, self.frame_generation_supported);
-        if self.custom_options_available
-            && self.hardware.gpu.as_ref().is_some_and(|gpu| gpu.dedicated_bytes >= 16 << 30)
-            && self.hardware.memory_bytes >= RAM_WARNING_BYTES
-            && self.hardware.logical_cores >= 12
-            && self.hardware.display.as_ref().is_some_and(|display| display.height.min(display.width) >= 1440)
-            && self.quality_identity.as_ref().is_some_and(|identity| {
-                runs.stable_quality(game_id, &machine, identity, self.quality_options)
-            })
-        {
-            self.recommended_mode = Mode::Native;
-            self.reason = Reason::StableQuality;
+        if !self.custom_options_available { return; }
+        let Some(identity) = &self.quality_identity else { return };
+        self.last_good = runs.last_preset(game_id, &machine, identity);
+        let (mut tier, mut reason) = crimson_profiles::recommend(&self.hardware);
+        loop {
+            let selected = match tier {
+                Tier::Low => self.presets.low, Tier::Medium => self.presets.medium, Tier::High => self.presets.high,
+            };
+            let evidence = runs.preset_result(game_id, &machine, identity, selected);
+            match evidence {
+                Some(signal @ (Reason::RecentSlow | Reason::RecentFailure)) if tier.lower().is_some() => {
+                    tier = tier.lower().expect("lower preset exists");
+                    reason = signal;
+                }
+                Some(Reason::Measured) if !matches!(reason, Reason::RecentSlow | Reason::RecentFailure) => {
+                    reason = Reason::Measured;
+                    break;
+                }
+                _ => break,
+            }
         }
+        self.recommended_mode = tier.into();
+        self.reason = reason;
     }
 
     pub(crate) fn launch_plan(
-        &self, game: &Game, requested: Option<ModeRequest>, bundled: bool,
+        &self, game: &Game, requested: Option<ModeRequest>,
     ) -> Result<(Mode, CrimsonLaunchOptions), String> {
-        let mode = requested.and_then(ModeRequest::preset).unwrap_or(self.recommended_mode);
-        if mode == Mode::Custom && !bundled {
-            return Err("Custom configurations require the Crimson bundled with this launcher.".into());
-        }
-        let options = self.options_for(game, mode)?;
-        if !bundled && mode == Mode::Smooth && options.frame_generation == 1 {
-            return Ok((Mode::Native, self.quality_options));
-        }
+        let (mode, options) = self.selected_options(game, requested)?;
+        validate_options(options, self.frame_generation_limit)?;
         Ok((mode, options))
     }
 
-    fn options_for(&self, game: &Game, mode: Mode) -> Result<CrimsonLaunchOptions, String> {
+    pub(crate) fn prewarm_plan(
+        &self, game: &Game, requested: Option<ModeRequest>,
+    ) -> Result<(Mode, CrimsonLaunchOptions), String> {
+        let (mode, options) = self.selected_options(game, requested)?;
+        Ok((mode, options.without_frame_generation()))
+    }
+
+    fn selected_options(
+        &self, game: &Game, requested: Option<ModeRequest>,
+    ) -> Result<(Mode, CrimsonLaunchOptions), String> {
+        let mode = requested.and_then(ModeRequest::preset).unwrap_or(self.recommended_mode);
         let options = match mode {
-            Mode::Smooth => self.smooth_options,
-            Mode::Native => self.quality_options,
+            Mode::Low => self.presets.low,
+            Mode::Medium => self.presets.medium,
+            Mode::High => self.presets.high,
             Mode::Custom => game.crimson_launch_options
                 .ok_or("Save a custom launch configuration first.")?,
         };
-        validate_options(options, self.frame_generation_limit)?;
-        Ok(options)
+        Ok((mode, options))
     }
 
     pub fn adapter_name(&self) -> Option<String> {
@@ -267,45 +226,61 @@ pub fn portable_env(game: &Game, key: &str) -> Option<String> {
         .or_else(|| previous.and_then(|old| std::env::var(old).ok()))
 }
 
-fn installed_directory(primary: PathBuf, earlier: impl IntoIterator<Item = PathBuf>) -> PathBuf {
-    if primary.is_dir() {
-        return primary;
-    }
-    earlier.into_iter().find(|path| path.is_dir()).unwrap_or(primary)
+fn local_root(game: &Game) -> Option<PathBuf> {
+    portable_env(game, "LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
-pub(crate) fn cache_dir(game: &Game) -> Option<PathBuf> {
-    portable_env(game, "CRIMSON_CACHE_DIR")
-        .filter(|path| !path.is_empty())
-        .map(|path| game.install_dir.join(path))
-        .or_else(|| {
-            let local = PathBuf::from(portable_env(game, "LOCALAPPDATA")?);
-            Some(installed_directory(
-                local.join("crimson").join("cache"),
-                [local.join(OLD_CACHE_APPDATA).join("cache"), local.join(OLD_APPDATA).join("cache")],
-            ))
-        })
+fn data_root(game: &Game) -> Option<PathBuf> {
+    // Ignore inherited settings from unrelated standalone engines.
+    let configured = game.env.iter().rev()
+        .find(|var| var.key.trim().eq_ignore_ascii_case("CRIMSON_DATA_DIR"))
+        .map(|var| std::ffi::OsString::from(&var.value))
+        .or_else(|| std::env::var_os("CRIMSON_DATA_DIR"));
+    Some(crimson_profiles::data_root(&local_root(game)?, &game.install_dir, configured.as_deref()))
 }
 
 pub fn saves_dir(game: &Game) -> Option<PathBuf> {
-    if !is_crimson(game) {
-        return None;
-    }
+    if !is_crimson(game) { return None; }
     let xml = fs::read_to_string(game.install_dir.join("MicrosoftGame.config")).ok()?;
     let id = xml.split_once("<TitleId>")?.1.split_once("</TitleId>")?.0.trim();
     let id = u32::from_str_radix(id, 16).ok().filter(|&id| id != 0)?;
-    let local = PathBuf::from(portable_env(game, "LOCALAPPDATA")?.as_str());
-    let data = portable_env(game, "CRIMSON_DATA_DIR")
-        .filter(|path| !path.is_empty())
-        .map(|path| game.install_dir.join(path))
-        .unwrap_or_else(|| {
-            installed_directory(
-                local.join("crimson").join("data"),
-                [local.join(OLD_APPDATA).join("data"), local.join("VIctory").join("data")],
-            )
-        });
-    let saves = data.join(format!("{id:08X}")).join("saves");
-    saves.is_dir().then_some(saves)
+    Some(data_root(game)?.join(format!("{id:08X}")).join("saves"))
+}
+
+/// Import only a save explicitly associated with this library entry. The
+/// existence of another runtime's "data" directory is never a selection rule.
+fn ensure_save_folder(game: &Game, dir: &Path) -> Result<(), String> {
+    let local = local_root(game).ok_or("Local AppData is unavailable.")?;
+    let default_root = crimson_profiles::data_root(&local, &game.install_dir, None);
+    if !dir.exists()
+        && let Some(old) = game.save_dir.as_deref().filter(|path| path.is_dir())
+        && let Ok(title_saves) = dir.strip_prefix(&default_root)
+        && ["victory-scarlett", "VIctory", "darner"].iter()
+            .any(|name| same_path(old, &local.join(name).join("data").join(title_saves)))
+    {
+        crimsonrun_core::saves::adopt(old, dir).map_err(|e| e.to_string())?;
+    }
+    fs::create_dir_all(dir).map_err(|e| format!("{} · {e}", dir.display()))?;
+    tempfile::tempfile_in(dir).map_err(|e| format!("{} · {e}", dir.display()))?;
+    Ok(())
+}
+
+/// Count distinct committed storyline containers for the supported title.
+pub(crate) fn story_slots(dir: &Path) -> Result<usize, String> {
+    let mut slots = std::collections::BTreeSet::new();
+    for entry in walkdir::WalkDir::new(dir).min_depth(4).max_depth(4) {
+        let version = entry.map_err(|e| e.to_string())?;
+        if !version.file_type().is_dir()
+            || version.file_name().to_str().and_then(|n| n.strip_prefix('v'))
+                .and_then(|n| n.parse::<u64>().ok()).is_none()
+        { continue; }
+        let Some(slot) = version.path().parent() else { continue };
+        let Some(name) = slot.file_name().and_then(|s| s.to_str()) else { continue };
+        if name.starts_with("SARC") && ["manifest", "0", "1"].iter().all(|n| usable_file(&version.path().join(n))) {
+            slots.insert(slot.to_owned());
+        }
+    }
+    Ok(slots.len())
 }
 
 pub fn import(library: &mut Library, folder: &Path) -> Result<Game, String> {
@@ -337,15 +312,17 @@ pub fn import(library: &mut Library, folder: &Path) -> Result<Game, String> {
     register_saves(library, game)
 }
 
-fn register_saves(library: &mut Library, game: Game) -> Result<Game, String> {
-    if game.save_dir.is_none()
-        && let Some(dir) = saves_dir(&game)
-    {
-        return library
-            .update(&game.id, |game| game.save_dir = Some(dir))
-            .map_err(|error| error.to_string());
-    }
-    Ok(game)
+pub(crate) fn register_saves(library: &mut Library, game: Game) -> Result<Game, String> {
+    let Some(dir) = saves_dir(&game) else { return Ok(game) };
+    ensure_save_folder(&game, &dir)?;
+    let obsolete = game.crimson_launch_options.is_some_and(|o| o.mfg_unlocker);
+    if !obsolete && game.save_dir.as_ref() == Some(&dir) { return Ok(game); }
+    library.update(&game.id, |entry| {
+        entry.save_dir = Some(dir);
+        if obsolete {
+            entry.crimson_launch_options = entry.crimson_launch_options.map(|o| o.without_frame_generation());
+        }
+    }).map_err(|error| error.to_string())
 }
 
 pub fn status(game: Option<&Game>) -> Result<Status, String> {
@@ -354,12 +331,10 @@ pub fn status(game: Option<&Game>) -> Result<Status, String> {
         Some(game) if usable_file(&game.install_dir.join(TITLE)) => {
             Some(prepare_portable(&game.install_dir)?)
         }
-        Some(game) if usable_file(&game.executable) => Some(game.executable.clone()),
         _ => None,
     };
-    let graphics = graphics_adapter();
-    let hardware = detect_hardware(graphics.adapter);
-    let requirements = check_requirements(&hardware, supports_processor(game), graphics.missing_requirement);
+    let (hardware, missing_requirement) = detect_hardware();
+    let requirements = check_requirements(&hardware, supports_processor(game), missing_requirement);
     let (missing_game_files, missing_runtime_files) = game
         .map(|game| {
             (
@@ -381,20 +356,21 @@ pub fn status(game: Option<&Game>) -> Result<Status, String> {
             output: [display.width, display.height],
         })
     })();
-    let frame_generation_limit = hardware.gpu.as_ref().map_or(1, |gpu| gpu.frame_generation_limit);
+    let gpu_limit = hardware.gpu.as_ref().map_or(1, |gpu| gpu.frame_generation_limit);
+    let frame_generation_limit = if runtime_ready || crate::nvidia_streamline::embedded() { gpu_limit } else { 1 };
     let frame_generation_supported = frame_generation_limit > 1;
-    let (recommended_mode, reason) = recommend(&hardware, custom_options_available);
+    let (tier, reason) = crimson_profiles::recommend(&hardware);
+    let recommended_mode = tier.into();
     Ok(Status {
         frame_generation_available: runtime_ready && frame_generation_supported,
         frame_generation_supported,
         frame_generation_limit,
         custom_options_available,
-        smooth_options: if !custom_options_available && !frame_generation_supported {
-            preset_options(CrimsonConsole::SeriesX, 1)
-        } else {
-            preset_options(CrimsonConsole::SeriesS, frame_generation_limit.min(2))
+        presets: Presets {
+            low: configured(Tier::Low, game.and_then(|g| g.crimson_launch_options)),
+            medium: configured(Tier::Medium, game.and_then(|g| g.crimson_launch_options)),
+            high: configured(Tier::High, game.and_then(|g| g.crimson_launch_options)),
         },
-        quality_options: preset_options(CrimsonConsole::SeriesX, 1),
         hardware,
         requirements,
         last_good: None,
@@ -431,19 +407,54 @@ fn preset_options(console: CrimsonConsole, frame_generation: u8) -> CrimsonLaunc
         console,
         series_x_output: CrimsonSeriesXOutput::Dynamic1440,
         frame_generation,
+        mfg_unlocker: false,
         frame_rate_limit: 0,
         borderless: false,
-        mouse_look: true,
+        legacy_mouse: (), tuning: None,
         mouse_invert_y: false,
     }
 }
 
+pub(crate) fn tier_options(tier: Tier) -> CrimsonLaunchOptions {
+    CrimsonLaunchOptions {
+        frame_rate_limit: tier.render_limit(),
+        series_x_output: if tier == Tier::Medium {
+            CrimsonSeriesXOutput::Performance1080
+        } else {
+            CrimsonSeriesXOutput::Dynamic1440
+        },
+        ..preset_options(if tier == Tier::Low { CrimsonConsole::SeriesS } else { CrimsonConsole::SeriesX }, 1)
+    }
+}
+
+/// Graphics presets remain automatic even when a player edits input or the HUD.
+pub(crate) fn configured(tier: Tier, saved: Option<CrimsonLaunchOptions>) -> CrimsonLaunchOptions {
+    let mut result = tier_options(tier);
+    if let Some(saved) = saved && let Some(tuning) = saved.tuning {
+        result.borderless = saved.borderless;
+        result.mouse_invert_y = saved.mouse_invert_y;
+        result.tuning = Some(tuning);
+        if !tuning.auto_limit {
+            result.frame_rate_limit = saved.frame_rate_limit;
+        }
+    }
+    result
+}
+
 pub(crate) fn validate_options(options: CrimsonLaunchOptions, max_frames: u8) -> Result<(), String> {
+    if options.mfg_unlocker {
+        return Err("Select a standard NVIDIA frame generation multiplier.".into());
+    }
     if !(1..=max_frames).contains(&options.frame_generation) {
         return Err("This NVIDIA frame generation multiplier is unavailable on this GPU.".into());
     }
     if options.console == CrimsonConsole::SeriesX && options.frame_generation > 1 {
         return Err("NVIDIA frame generation requires Series S in Crimson.".into());
+    }
+    let t = options.tuning.unwrap_or_default();
+    if t.hud > 2 || t.sharpen > 100 || t.shadow_lift > 100
+        || !(10..=100).contains(&t.map_speed) || !(25..=300).contains(&t.mouse_speed) {
+        return Err("Display or mouse setting out of range.".into());
     }
     if !matches!(options.frame_rate_limit, 0 | 30 | 40 | 60) {
         return Err("Choose a supported frame rate limit.".into());
@@ -464,51 +475,46 @@ pub fn launch_game(stored: &Game, options: CrimsonLaunchOptions, current: &Statu
     game.launch_args.clear();
     game.working_dir = Some(game.install_dir.clone());
     let flag = |on| if on { "1".into() } else { "0".into() };
-    let overrides = [
+    let tuning = options.tuning.unwrap_or_default();
+    let mut overrides = vec![
         (FRAME_GEN, options.frame_generation.to_string()),
         ("CRIMSON_PORTABLE_CONSOLE", match options.console {
             CrimsonConsole::SeriesS => "series-s".into(),
             CrimsonConsole::SeriesX => "series-x".into(),
         }),
         ("CRIMSON_PORTABLE_DYNAMIC_SERIES_X", flag(options.series_x_output == CrimsonSeriesXOutput::Dynamic1440)),
+        ("CRIMSON_PORTABLE_SERIES_X_1080P", flag(options.console == CrimsonConsole::SeriesX
+            && options.series_x_output == CrimsonSeriesXOutput::Performance1080)),
         ("CRIMSON_BORDERLESS", flag(options.borderless)),
         ("CRIMSON_FRAME_RATE_LIMIT", options.frame_rate_limit.to_string()),
-        ("CRIMSON_MOUSE_LOOK", flag(options.mouse_look)),
+        ("CRIMSON_HUD", tuning.hud.to_string()),
+        ("CRIMSON_SHARPEN", tuning.sharpen.to_string()),
+        ("CRIMSON_SHADOW_LIFT", tuning.shadow_lift.to_string()),
+        ("CRIMSON_VEHICLE_CENTER", flag(tuning.vehicle_center)),
+        ("CRIMSON_MAP_SPEED", tuning.map_speed.to_string()),
+        ("CRIMSON_MOUSE_SPEED", tuning.mouse_speed.to_string()),
         ("CRIMSON_MOUSE_INVERT_Y", flag(options.mouse_invert_y)),
         (GPU_PREFERENCE, "1".into()),
         (STREAMLINE_DIR, streamline_dir(&game.install_dir).to_string_lossy().into_owned()),
     ];
+    if current.custom_options_available {
+        // Pin the same device that supplied the recommendation on hybrid PCs.
+        if let Some(name) = current.adapter_name() {
+            overrides.push(("CRIMSON_ADAPTER", name));
+        }
+        overrides.push(("CRIMSON_GAME_DIR", game.install_dir.to_string_lossy().into_owned()));
+        let root = data_root(&game).ok_or("Local AppData is unavailable.")?;
+        overrides.push(("CRIMSON_DATA_DIR", root.to_string_lossy().into_owned()));
+        game.save_dir = saves_dir(&game);
+        if let Some(value) = portable_env(&game, "CRIMSON_CACHE_DIR") {
+            overrides.push(("CRIMSON_CACHE_DIR", value));
+        }
+    }
     game.env.retain(|var| {
         !overrides.iter().any(|(key, _)| same_environment_key(&var.key, key))
     });
-    if crimson_portable::uses_legacy_name(executable) {
-        for var in &mut game.env {
-            if let Some(old) = prior_environment_key(var.key.trim()) {
-                var.key = old;
-            }
-        }
-        game.env.extend(overrides.into_iter().map(|(key, value)| EnvVar {
-            key: prior_environment_key(key).unwrap_or_else(|| key.to_owned()), value,
-        }));
-    } else {
-        game.env.extend(overrides.into_iter().map(|(key, value)| EnvVar { key: key.into(), value }));
-    }
+    game.env.extend(overrides.into_iter().map(|(key, value)| EnvVar { key: key.into(), value }));
     Ok(game)
-}
-
-fn recommend(hardware: &Hardware, custom_options_available: bool) -> (Mode, Reason) {
-    let Some(gpu) = &hardware.gpu else {
-        let mode = if custom_options_available { Mode::Smooth } else { Mode::Native };
-        return (mode, Reason::NoGpu);
-    };
-    if gpu.frame_generation_limit == 1 {
-        let mode = if custom_options_available { Mode::Smooth } else { Mode::Native };
-        return (mode, Reason::UnsupportedGpu);
-    }
-    if gpu.dedicated_bytes < 12 << 30 {
-        return (Mode::Smooth, Reason::SmallerVram);
-    }
-    (Mode::Smooth, Reason::Smoothness)
 }
 
 fn installation_banner(game: &Game) -> Option<PathBuf> {
@@ -522,10 +528,8 @@ fn usable_file(path: &Path) -> bool {
 }
 
 pub(crate) fn find_engine(folder: &Path) -> Option<PathBuf> {
-    ENGINES
-        .iter()
-        .map(|name| folder.join(name))
-        .find(|path| usable_file(path))
+    let path = folder.join(crimson_portable::ENGINE_NAME);
+    usable_file(&path).then_some(path)
 }
 
 fn prepare_portable(folder: &Path) -> Result<PathBuf, String> {
@@ -534,21 +538,13 @@ fn prepare_portable(folder: &Path) -> Result<PathBuf, String> {
     }
 
     let canonical = folder.join(crimson_portable::ENGINE_NAME);
-    let executable = if usable_file(&canonical) {
-        canonical
-    } else if let Some(existing) = find_engine(folder)
-        && (!crimson_portable::has_embedded_engine() || !crimson_portable::is_bundled_legacy_engine(&existing))
-    {
-        existing
-    } else {
+    if !canonical.exists() {
         crimson_portable::install_engine(&canonical)?;
-        if !usable_file(&canonical) {
-            return Err("Crimson was not found in that folder.".into());
-        }
-        canonical
-    };
-    crimson_portable::ensure_bindings(folder)?;
-    Ok(executable)
+    }
+    if crimson_portable::planned_engine_hash(&canonical).is_none() {
+        return Err("Crimson.exe is unrecognized. It was left untouched. Move it out of the game folder to use the bundled engine.".into());
+    }
+    Ok(canonical)
 }
 
 fn missing_files(folder: &Path, files: &'static [&'static str]) -> Vec<&'static str> {
@@ -560,13 +556,7 @@ fn missing_files(folder: &Path, files: &'static [&'static str]) -> Vec<&'static 
 }
 
 pub fn streamline_dir(folder: &Path) -> PathBuf {
-    let current = folder.join("crimson-nvidia-fg-runtime").join("Streamline");
-    let previous = folder.join("victory-nvidia-fg-runtime").join("Streamline");
-    if !crate::nvidia_streamline::missing(&current).is_empty() && crate::nvidia_streamline::missing(&previous).is_empty() {
-        previous
-    } else {
-        current
-    }
+    folder.join("crimson-nvidia-fg-runtime").join("Streamline")
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
@@ -612,175 +602,15 @@ fn supports_processor(_game: Option<&Game>) -> bool {
     true
 }
 
-fn detect_hardware(gpu: Option<GraphicsAdapter>) -> Hardware {
+fn detect_hardware() -> (Hardware, Option<HardwareRequirement>) {
     use sysinfo::{CpuRefreshKind, System};
 
+    let (mut pc, missing) = crimson_profiles::detect();
     let mut system = System::new();
-    system.refresh_memory();
     system.refresh_cpu_list(CpuRefreshKind::nothing());
-    Hardware {
-        gpu,
-        cpu_name: system
-            .cpus()
-            .first()
-            .map(|cpu| cpu.brand().trim().to_owned())
-            .filter(|name| !name.is_empty()),
-        logical_cores: system.cpus().len(),
-        memory_bytes: system.total_memory(),
-        display: current_display(),
-    }
-}
-
-#[cfg(windows)]
-fn current_display() -> Option<Display> {
-    use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
-    use windows::core::PCWSTR;
-
-    let mut mode = DEVMODEW {
-        dmSize: size_of::<DEVMODEW>() as u16,
-        ..Default::default()
-    };
-    // SAFETY: DEVMODEW is sized and writable. A null device selects the current display.
-    unsafe { EnumDisplaySettingsW(PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut mode) }
-        .as_bool()
-        .then_some(Display {
-            width: mode.dmPelsWidth,
-            height: mode.dmPelsHeight,
-            refresh_hz: (mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency),
-        })
-}
-
-#[cfg(not(windows))]
-fn current_display() -> Option<Display> {
-    None
-}
-
-#[cfg(windows)]
-fn graphics_adapter() -> GraphicsProbe {
-    use windows::core::Interface;
-    use windows::Win32::Graphics::{
-        Direct3D::D3D_FEATURE_LEVEL_12_0,
-        Direct3D12::{D3D12CreateDevice, ID3D12Device},
-        Dxgi::{
-            CreateDXGIFactory2, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS,
-            DXGI_ERROR_NOT_FOUND, DXGI_ERROR_UNSUPPORTED, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
-            IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
-        },
-    };
-
-    let mut complete = true;
-    // SAFETY: all interfaces come from DXGI, and D3D12 receives a valid device out pointer.
-    // Match the engine's high-performance D3D12 adapter selection, including on hybrid laptops.
-    unsafe {
-        let factory: IDXGIFactory6 = match CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) {
-            Ok(factory) => factory,
-            Err(_) => return GraphicsProbe::default(),
-        };
-        for index in 0.. {
-            let adapter: IDXGIAdapter1 = match factory.EnumAdapterByGpuPreference(index, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) {
-                Ok(adapter) => adapter,
-                Err(error) if error.code() == DXGI_ERROR_NOT_FOUND => {
-                    return GraphicsProbe {
-                        adapter: None,
-                        missing_requirement: complete.then_some(HardwareRequirement::Direct3d12),
-                    };
-                }
-                Err(_) => return GraphicsProbe::default(),
-            };
-            let Ok(desc) = adapter.GetDesc1() else {
-                complete = false;
-                continue;
-            };
-            if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
-                continue;
-            }
-            let mut device: Option<ID3D12Device> = None;
-            if let Err(error) = D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut device) {
-                complete &= error.code() == DXGI_ERROR_UNSUPPORTED;
-                continue;
-            }
-            let Some(device) = device else {
-                complete = false;
-                continue;
-            };
-            let name = String::from_utf16_lossy(&desc.Description)
-                .trim_end_matches('\0')
-                .trim()
-                .to_owned();
-            return GraphicsProbe {
-                adapter: Some(GraphicsAdapter {
-                    frame_generation_limit: if desc.VendorId == 0x10de { frame_generation_limit(&name) } else { 1 },
-                    name,
-                    dedicated_bytes: desc.DedicatedVideoMemory as u64,
-                    device_id: [desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision],
-                    driver: if complete {
-                        adapter.CheckInterfaceSupport(&IDXGIDevice::IID).ok().filter(|version| *version != 0)
-                    } else {
-                        None
-                    },
-                }),
-                // If an earlier adapter could not be tested, it might actually be selected.
-                missing_requirement: if complete { graphics_requirement(&device) } else { None },
-            };
-        }
-    }
-    GraphicsProbe::default()
-}
-
-#[cfg(windows)]
-fn graphics_requirement(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> Option<HardwareRequirement> {
-    use windows::Win32::Foundation::E_INVALIDARG;
-    use windows::Win32::Graphics::Direct3D12::{
-        D3D12_FEATURE_D3D12_OPTIONS7, D3D12_FEATURE_DATA_D3D12_OPTIONS7, D3D12_FEATURE_DATA_SHADER_MODEL,
-        D3D12_FEATURE_SHADER_MODEL, D3D12_MESH_SHADER_TIER_NOT_SUPPORTED, D3D_SHADER_MODEL_6_6,
-    };
-
-    let mut model = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL_6_6 };
-    // SAFETY: the query receives the writable structure of its documented size.
-    let result = unsafe {
-        device.CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, (&raw mut model).cast(), size_of_val(&model) as u32)
-    };
-    let missing_shader_model = match result {
-        Ok(()) => model.HighestShaderModel.0 < D3D_SHADER_MODEL_6_6.0,
-        // An older D3D12 runtime returns E_INVALIDARG for a shader model it does not know.
-        Err(error) => error.code() == E_INVALIDARG,
-    };
-    if missing_shader_model {
-        return Some(HardwareRequirement::ShaderModel66);
-    }
-
-    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
-    // SAFETY: the query receives the writable structure of its documented size.
-    let result = unsafe {
-        device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, (&raw mut options).cast(), size_of_val(&options) as u32)
-    };
-    let missing_mesh_shaders = match result {
-        Ok(()) => options.MeshShaderTier == D3D12_MESH_SHADER_TIER_NOT_SUPPORTED,
-        Err(error) => error.code() == E_INVALIDARG,
-    };
-    missing_mesh_shaders.then_some(HardwareRequirement::MeshShaders)
-}
-
-#[cfg(not(windows))]
-fn graphics_adapter() -> GraphicsProbe {
-    GraphicsProbe::default()
-}
-
-#[cfg(any(windows, test))]
-fn frame_generation_limit(name: &str) -> u8 {
-    let upper = name.to_ascii_uppercase();
-    let Some(model) = upper
-        .strip_prefix("NVIDIA GEFORCE RTX ")
-        .or_else(|| upper.strip_prefix("GEFORCE RTX "))
-        .and_then(|model| model.split_whitespace().next())
-    else {
-        return 1;
-    };
-    match model.parse::<u16>() {
-        Ok(4000..=4999) => 2,
-        Ok(5000..=5999) => 6,
-        _ => 1,
-    }
+    pc.cpu_name = system.cpus().first()
+        .map(|cpu| cpu.brand().trim().to_owned()).filter(|name| !name.is_empty());
+    (pc, missing)
 }
 
 #[cfg(test)]
@@ -792,6 +622,7 @@ mod tests {
             gpu: Some(GraphicsAdapter {
                 name: name.into(),
                 dedicated_bytes: vram << 30,
+                budget_bytes: Some((vram << 30) * 9 / 10),
                 frame_generation_limit: frame_generation_limit(name),
                 device_id: [0; 4],
                 driver: None,
@@ -799,6 +630,8 @@ mod tests {
             cpu_name: None,
             logical_cores: 28,
             memory_bytes: 64 << 30,
+            available_bytes: Some(32 << 30),
+            commit_bytes: Some(40 << 30),
             display: Some(Display {
                 width,
                 height,
@@ -840,23 +673,35 @@ mod tests {
     }
 
     #[test]
-    fn recommends_smoothness_for_8gb_and_high_refresh() {
-        assert_eq!(
-            recommend(&hardware("NVIDIA GeForce RTX 5060", 8, 1920, 1080, 60), true),
-            (Mode::Smooth, Reason::SmallerVram)
-        );
-        assert_eq!(
-            recommend(&hardware("NVIDIA GeForce RTX 4090", 24, 3840, 2160, 120), true),
-            (Mode::Smooth, Reason::Smoothness)
-        );
+    fn old_mouse_preference_is_absorbed_and_new_controls_survive_tier_changes() {
+        let mut v = serde_json::to_value(tier_options(Tier::Low)).unwrap();
+        v["mouseLook"] = false.into();
+        let mut options: CrimsonLaunchOptions = serde_json::from_value(v).unwrap();
+        assert!(serde_json::to_value(options).unwrap().get("mouseLook").is_none());
+        let mut t = crimsonrun_core::model::ClientTuning { hud: 2, ..Default::default() };
+        options.tuning = Some(t);
+        let high = configured(Tier::High, Some(options));
+        assert_eq!(high.tuning, Some(t));
+        assert_eq!(high.frame_rate_limit, 60);
+        t.auto_limit = false;
+        options.tuning = Some(t);
+        assert_eq!(configured(Tier::Medium, Some(options)).frame_rate_limit, 30);
+        options.tuning.as_mut().unwrap().map_speed = 9;
+        assert!(validate_options(options, 1).is_err());
     }
 
     #[test]
-    fn a_large_gpu_and_60hz_display_alone_do_not_promote_the_quality_preset() {
-        assert_eq!(
-            recommend(&hardware("NVIDIA GeForce RTX 4090", 24, 3840, 2160, 60), true),
-            (Mode::Smooth, Reason::Smoothness)
-        );
+    fn three_first_run_plans_need_no_optional_runtime() {
+        for tier in [Tier::Low, Tier::Medium, Tier::High] {
+            let options = tier_options(tier);
+            assert_eq!(options.frame_rate_limit, tier.render_limit());
+            assert_eq!(options.frame_generation, 1);
+            assert!(!options.mfg_unlocker);
+            assert!(validate_options(options, 1).is_ok());
+        }
+        assert_eq!(tier_options(Tier::Low).console, CrimsonConsole::SeriesS);
+        assert_eq!(tier_options(Tier::Medium).series_x_output, CrimsonSeriesXOutput::Performance1080);
+        assert_eq!(tier_options(Tier::High).series_x_output, CrimsonSeriesXOutput::Dynamic1440);
     }
 
     #[test]
@@ -878,17 +723,17 @@ mod tests {
 
     #[test]
     fn frame_generation_recommendation_uses_hardware_capability() {
-        assert_eq!(
-            recommend(&hardware("NVIDIA GeForce RTX 3090", 24, 2560, 1440, 144), true),
-            (Mode::Smooth, Reason::UnsupportedGpu)
-        );
-        assert_eq!(
-            recommend(&hardware("NVIDIA GeForce RTX 5060 Laptop GPU", 8, 1920, 1080, 144), true),
-            (Mode::Smooth, Reason::SmallerVram)
-        );
         assert_eq!(frame_generation_limit("NVIDIA RTX 5000 Ada Generation"), 1);
         assert_eq!(frame_generation_limit("NVIDIA GeForce RTX 4090"), 2);
         assert_eq!(frame_generation_limit("NVIDIA GeForce RTX 5060 Laptop GPU"), 6);
+    }
+
+    #[test]
+    fn rejects_obsolete_unlocker_even_on_a_card_with_native_multi_frame_support() {
+        let mut options = preset_options(CrimsonConsole::SeriesS, 4);
+        assert!(validate_options(options, 6).is_ok());
+        options.mfg_unlocker = true;
+        assert!(validate_options(options, 6).is_err());
     }
 
     #[test]
@@ -904,26 +749,64 @@ mod tests {
             launch_args: String::new(),
         }).unwrap();
         let mut status = status(None).unwrap();
-        status.recommended_mode = Mode::Smooth;
         status.frame_generation_limit = 2;
-        status.smooth_options = preset_options(CrimsonConsole::SeriesS, 2);
-        assert_eq!(status.launch_plan(&game, None, true).unwrap().1.console, CrimsonConsole::SeriesS);
-        assert_eq!(status.launch_plan(&game, Some(ModeRequest::Native), true).unwrap().1, status.quality_options);
-
-        let mut custom = status.quality_options;
+        for old in ["smooth", "native"] {
+            let request: ModeRequest = serde_json::from_value(serde_json::json!(old)).unwrap();
+            assert!(request.preset().is_none());
+        }
+        for (request, tier) in [
+            (ModeRequest::Low, Tier::Low), (ModeRequest::Medium, Tier::Medium), (ModeRequest::High, Tier::High),
+        ] {
+            let expected = (tier.into(), tier_options(tier));
+            status.recommended_mode = tier.into();
+            assert_eq!(status.launch_plan(&game, None).unwrap(), expected);
+            assert_eq!(status.prewarm_plan(&game, Some(request)).unwrap(), expected);
+        }
+        let mut custom = status.presets.high;
         custom.series_x_output = CrimsonSeriesXOutput::Original;
         custom.frame_rate_limit = 30;
         game.crimson_launch_options = Some(custom);
-        assert_eq!(status.launch_plan(&game, Some(ModeRequest::Custom), true).unwrap().1, custom);
+        assert_eq!(status.launch_plan(&game, Some(ModeRequest::Custom)).unwrap().1, custom);
     }
 
     #[cfg(windows)]
+    #[test]
+    fn prewarm_accepts_a_saved_mfg_preset_without_a_presentation_runtime() {
+        let temp = tempfile::tempdir().unwrap();
+        let executable = temp.path().join(crimson_portable::ENGINE_NAME);
+        fs::write(&executable, b"engine fixture").unwrap();
+        let mut library = Library::open(temp.path().join("library.json")).unwrap();
+        let mut game = library.add(NewGame {
+            name: "Fixture".into(), install_dir: temp.path().to_owned(),
+            executable: executable.clone(), launch_args: String::new(),
+        }).unwrap();
+        let saved = CrimsonLaunchOptions {
+            mfg_unlocker: true, frame_rate_limit: 30, ..preset_options(CrimsonConsole::SeriesS, 4)
+        };
+        game.crimson_launch_options = Some(saved);
+        let mut current = status(None).unwrap();
+        current.executable = Some(executable);
+        current.requirements.blockers.clear();
+        current.frame_generation_available = false;
+        current.frame_generation_limit = 1;
+        let custom = Some(ModeRequest::Custom);
+        assert!(current.launch_plan(&game, custom).is_err());
+        let (mode, offline) = current.prewarm_plan(&game, custom).unwrap();
+        assert_eq!(mode, Mode::Custom);
+        assert_eq!(offline, CrimsonLaunchOptions { frame_generation: 1, mfg_unlocker: false, ..saved });
+        let prepared = launch_game(&game, offline, &current).unwrap();
+        assert_eq!(portable_env(&prepared, FRAME_GEN).as_deref(), Some("1"));
+        assert_eq!(game.crimson_launch_options, Some(saved));
+        current.frame_generation_limit = 6;
+        assert!(current.launch_plan(&game, custom).is_err());
+    }
+
+    #[cfg(all(windows, crimson_embedded_engine))]
     #[test]
     fn importing_the_same_folder_preserves_its_library_entry() {
         let temp = tempfile::tempdir().unwrap();
         let mut library = Library::open(temp.path().join("library.json")).unwrap();
         fs::write(temp.path().join(TITLE), b"title fixture").unwrap();
-        fs::write(temp.path().join(ENGINES[0]), b"engine fixture").unwrap();
         let first = import(&mut library, temp.path()).unwrap();
         let second = import(&mut library, &temp.path().join(".")).unwrap();
         assert_eq!(first.id, second.id);
@@ -932,7 +815,7 @@ mod tests {
 
     #[cfg(all(windows, crimson_embedded_engine))]
     #[test]
-    fn imports_a_game_with_only_the_launcher_and_restores_missing_bindings() {
+    fn imports_a_game_without_writing_a_second_bindings_file() {
         let temp = tempfile::tempdir().unwrap();
         let mut library = Library::open(temp.path().join("library.json")).unwrap();
         let game_dir = temp.path().join("game");
@@ -949,17 +832,98 @@ mod tests {
         assert_eq!(game.executable, executable);
         assert!(crimson_portable::is_bundled_engine(&executable));
         let bindings = game_dir.join("bindings.ini");
-        let expected = include_bytes!("../assets/crimson-portable/bindings.ini");
-        assert_eq!(&fs::read(&bindings).unwrap(), expected);
-        fs::remove_file(&bindings).unwrap();
+        assert!(!bindings.exists());
         let status = status(Some(&game)).unwrap();
         assert_eq!(status.executable.as_deref(), Some(game.executable.as_path()));
-        assert_eq!(&fs::read(&bindings).unwrap(), expected);
+        assert!(!bindings.exists());
+        assert!(crimson_portable::planned_keyboard_profile(&executable));
     }
 
     #[cfg(windows)]
     #[test]
-    fn uses_an_existing_executor_and_custom_bindings() {
+    fn managed_save_location_does_not_depend_on_other_engines() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local");
+        let install = dir.path().join("game");
+        let old = local.join("VIctory/data/7952987A/saves");
+        fs::create_dir_all(&install).unwrap();
+        fs::write(install.join("Crimson.exe"), "fixture").unwrap();
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("slot"), "first").unwrap();
+        fs::write(install.join("MicrosoftGame.config"), "<TitleId>7952987A</TitleId>").unwrap();
+        let mut library = Library::open(dir.path().join("library.json")).unwrap();
+        let mut g = library.add(NewGame {
+            name: "test".into(), install_dir: install.clone(), executable: install.join("Crimson.exe"),
+            launch_args: String::new(),
+        }).unwrap();
+        g.env.push(EnvVar {key: "LOCALAPPDATA".into(), value: local.to_string_lossy().into_owned()});
+        g.env.push(EnvVar {key: "CRIMSON_DATA_DIR".into(), value: String::new()});
+        let target = local.join("crimson/data/7952987A/saves");
+        assert_eq!(saves_dir(&g).unwrap(), target);
+        ensure_save_folder(&g, &target).unwrap();
+        assert!(!target.join("slot").exists());
+        fs::remove_dir(&target).unwrap();
+        g.save_dir = Some(old.clone());
+        ensure_save_folder(&g, &target).unwrap();
+        assert_eq!(fs::read_to_string(target.join("slot")).unwrap(), "first");
+        fs::write(target.join("slot"), "new").unwrap();
+        ensure_save_folder(&g, &target).unwrap();
+        assert_eq!(fs::read_to_string(target.join("slot")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(old.join("slot")).unwrap(), "first");
+        g.env.last_mut().unwrap().value = "isolated".into();
+        let other = saves_dir(&g).unwrap();
+        assert_eq!(other, install.join("isolated/7952987A/saves"));
+        ensure_save_folder(&g, &other).unwrap();
+        assert!(!other.join("slot").exists());
+        for name in ["SettingsProfileSettings", "Player", "SARC0015"] {
+            let v = other.join(format!("u/game/{name}~test/v1"));
+            fs::create_dir_all(&v).unwrap();
+            for file in ["0","1","manifest"] {
+                fs::write(v.join(file), "blob").unwrap();
+            }
+        }
+        assert_eq!(story_slots(&other).unwrap(), 1);
+        assert_eq!(story_slots(&target).unwrap(), 0);
+    }
+
+    /// Read-only input. The destination must be a fresh directory in a test workspace.
+    #[test]
+    #[ignore = "requires a story slot produced by an isolated game run"]
+    fn story_backup_round_trip() {
+        use crimsonrun_core::saves::{self, BackupReason};
+        let source = PathBuf::from(std::env::var_os("CRIMSON_SAVE_FIXTURE").unwrap());
+        let fresh = PathBuf::from(std::env::var_os("CRIMSON_RESTORE_FIXTURE").unwrap());
+        assert!(story_slots(&source).unwrap() > 0);
+        assert!(fresh.is_absolute() && !fresh.exists());
+        fs::create_dir(&fresh).unwrap();
+        let backup_root = fresh.join("backups");
+        let dest = fresh.join("crimson/data/7952987A/saves");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(dest.join("before"), b"previous").unwrap();
+        let record = saves::backup(&source, &backup_root, BackupReason::AfterSession).unwrap().unwrap();
+        let before = saves::restore(&backup_root, &record.id, &dest).unwrap().unwrap();
+        assert_eq!(before.reason, BackupReason::BeforeRestore);
+        assert!(!dest.join("before").exists());
+        assert_eq!(story_slots(&source).unwrap(), story_slots(&dest).unwrap());
+        let verified = saves::backup(&dest, &backup_root, BackupReason::Manual).unwrap().unwrap();
+        assert_eq!(verified.fingerprint, record.fingerprint);
+        println!("Verified {} files, {} bytes", verified.files, verified.bytes);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn refuses_an_unknown_canonical_without_touching_it() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(TITLE), b"title").unwrap();
+        let path = dir.path().join(ENGINES[0]);
+        fs::write(&path, b"unknown").unwrap();
+        assert!(prepare_portable(dir.path()).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"unknown");
+    }
+
+    #[cfg(all(windows, crimson_embedded_engine))]
+    #[test]
+    fn ignores_older_executors_and_preserves_custom_bindings() {
         let temp = tempfile::tempdir().unwrap();
         let mut library = Library::open(temp.path().join("library.json")).unwrap();
         let engine = temp.path().join(ENGINES[1]);
@@ -969,8 +933,8 @@ mod tests {
         fs::write(&bindings, b"custom bindings").unwrap();
 
         let game = import(&mut library, temp.path()).unwrap();
-        assert_eq!(game.executable, engine);
-        assert!(!temp.path().join(ENGINES[0]).exists());
+        assert_eq!(game.executable, temp.path().join(ENGINES[0]));
+        assert!(crimson_portable::is_bundled_engine(&game.executable));
         assert_eq!(fs::read(engine).unwrap(), b"custom executor");
         assert_eq!(fs::read(bindings).unwrap(), b"custom bindings");
     }

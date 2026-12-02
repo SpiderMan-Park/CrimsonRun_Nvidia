@@ -1,18 +1,13 @@
 {
   "engine": {
     "name": "Crimson.exe",
-    "size": 18193408,
-    "sha256": "ebbbb21bf1ed6ccba30f0567de6b18b61f8c45ca9e17dd322f8e69ad60af47a0"
+    "size": 30090240,
+    "sha256": "cae56e2afaf8a5fb6f9a37ef60ae03afdf1c1d470501aa8a9c8578d26845dd7b"
   },
   "legacy_engine": {
     "name": "Scarlett-RTX5060.exe",
     "size": 17938432,
     "sha256": "e9fcea9731e53e2af138f6bfcae8318add043f17996f3ff4c1d193a21c284aed"
-  },
-  "bindings": {
-    "name": "bindings.ini",
-    "size": 283,
-    "sha256": "0598fc55f361352cc404aa353dcc23618d093a23f4b2e37ef459089a0dad4595"
   },
   "previous_engines": [
     {
@@ -34,6 +29,100 @@
     {
       "size": 18402304,
       "sha256": "c78f9bee448eab4a5e4180db754bf415a839721cc53d52a030b9fb84631308ed"
+    },
+    {
+      "size": 18197504,
+      "sha256": "036aa93211443941767381c3e7205981e82f4dabb3bf699f2dd76b03a79a7fe6"
+    },
+    {
+      "size": 18193408,
+      "sha256": "ebbbb21bf1ed6ccba30f0567de6b18b61f8c45ca9e17dd322f8e69ad60af47a0"
+    },
+    {
+      "size": 18291200,
+      "sha256": "fce3566630d45e3c27fe84bd8db28d57910ff36d18d2d8e6cc929c2fb2f1ac33"
+    },
+    {
+      "size": 18296320,
+      "sha256": "0a289125264a71f90360c8e42d18edc93086f536df2c1c1d2e5b789cb74ffa6f"
+    },
+    {
+      "size": 18363392,
+      "sha256": "ba746ad9cef8e221fffea32a1ee8fa7820bfe961ae58cc04fcbb640d3887cc6e"
+    },
+    {
+      "size": 18422784,
+      "sha256": "977403563fdb5d8c5b1160714713a7a0a9865511d3653c4cd7acc92670a880b0"
+    },
+    {
+      "size": 18430464,
+      "sha256": "f255f799112a0ddeb55900f5bf967df90cb2d45f704950cdd7f321e1c7d1ef11"
+    },
+    {
+      "size": 18430464,
+      "sha256": "40e2b214a9ce3ceb46b810e73f3a07ccfe8725b04c0d587a8efaca5e1503d8ec"
+    },
+    {
+      "size": 18433024,
+      "sha256": "31b441d5289b7deee50c69652bd5da55289141b54dfa0e46a68e4dd0c2c14dc1"
+    },
+    {
+      "size": 18433024,
+      "sha256": "60d968e78b043b251c4cfd76bd7ef2dcacfdcde7f6d7b55df1b021ca7f92fb39"
+    },
+    {
+      "size": 18434048,
+      "sha256": "0e24b7fd90a4bc1a34cd937d60e4aa692078c9da37b2a4152abfb382e4baf670"
+    },
+    {
+      "size": 18432000,
+      "sha256": "e6574e09db8081726af1f7fa1442ebdb50625cdcf9e622f96158fb4f75eb0f85"
+    },
+    {
+      "size": 18434048,
+      "sha256": "57138249d6eda17ea7b8d54dd786666fffbcda55f2b1e2a95e8405ced3b5283d"
+    },
+    {
+      "size": 29650944,
+      "sha256": "783d74d384fefa6917a81d9e70872b5fd2720b738d5f217f538b8db66cb81111"
+    },
+    {
+      "size": 29703680,
+      "sha256": "344d661ed8e93ad60d81d348851d191a16f04018122f6d0f87a770df9251aa29"
+    },
+    {
+      "size": 29242368,
+      "sha256": "cdc08dfc58a48554ad20d4cdfab2d6b60bf04a54f7ff1192afd691e1b718ad67"
+    },
+    {
+      "size": 29776896,
+      "sha256": "bb83d3810e0ad6db9f3d9da65f27a79b8f94a00e1b010d90e89939d8f70a2e49"
+    },
+    {
+      "size": 29731840,
+      "sha256": "d6ebfd6d43ad33ba1bc637c0006552146b74709718309cb2019648e28331144a"
+    },
+    {
+      "size": 29760512,
+      "sha256": "52ebbe5fdd5444f5ef0a77e172bcfd72b68f064a897bb53161afe1e8772fdc91"
+    },
+    {
+      "size": 29793280,
+      "sha256": "bc3894d1b8ae4fdc7c34f3a80534eef5ea996625774865136337855311e21083"
+    },
+    {
+      "size": 29902848,
+      "sha256": "bd3796f09a243d9eb3bf1cdc6ad0ded8e3686396fc1d383231395ad9357b1ae7"
+    },
+    {
+      "size": 29902848,
+      "sha256": "3b5fd725c670d4fa2436b606ba452bdda80c85ea1dfa026f22b661eee46d3f56"
+    },
+    {
+      "size": 29916672,
+      "sha256": "a14ef87f1e15f7b5b63f4c92c8a0f21b3df4115265885bb4b9815115ebe583d7"
     }
-  ]
+  ],
+  "source_sha256": "24981a1bfceb1821d50e4652f68c0c30f8ab13ac43543b0a1b9540aaa89a0ab5",
+  "keyboard_profile": true
 }

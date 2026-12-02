@@ -1,4 +1,3 @@
-import { open } from "@tauri-apps/plugin-dialog";
 import { createResource, createSignal, For, Show } from "solid-js";
 import { api, errorText } from "../lib/api";
 import { bytes, count } from "../lib/format";
@@ -114,16 +113,15 @@ export function SavesDialog(props: { game: Game; manage?: boolean }) {
     }
   }
 
-  function chooseSaveFolder() {
-    return withBusy(async () => {
-      const folder = await open({
-        title: translate("Choose the save folder"),
-        directory: true,
-        defaultPath: props.game.saveDir ?? undefined,
-      });
-      if (typeof folder === "string") await patchGame(props.game.id, { saveDir: folder });
-    });
-  }
+  const [slots] = createResource(
+    () => managing() && props.game.saveDir ? [props.game.id, props.game.saveDir, savesVersion(), gameBusy()] as const : null,
+    ([id]) => api.crimsonStorySlots(id).catch(() => null),
+  );
+  const localStatus = () => slots.loading ? translate("Checking story saves…")
+    : slots() == null ? translate("Could not read story saves. Check the game folder and reopen this window.")
+    : slots() === 0 ? translate("No story saves found yet")
+    : translate("{count} story save slots found", { count: slots()! });
+  const backupPath = () => [store.dataDir, "saves", props.game.id].join(store.hostOs === "windows" ? "\\" : "/");
 
   const restore = async (backupId: string) => {
     if (gameBusy()) return;
@@ -138,7 +136,7 @@ export function SavesDialog(props: { game: Game; manage?: boolean }) {
   return (
     <Dialog
       title={translate(managing() ? "Save settings" : "Restore saves")}
-      description={!managing() && translate("Puts {game}'s save folder back the way it was. Your current saves are backed up first, so nothing is lost.", {
+      description={managing() ? translate("Wait for the game to finish saving before you quit. Backups contain only progress already written to disk.") : translate("Puts {game}'s save folder back the way it was. Your current saves are backed up first, so nothing is lost.", {
         game: props.game.name,
       })}
       onClose={close}
@@ -148,8 +146,11 @@ export function SavesDialog(props: { game: Game; manage?: boolean }) {
       <Show when={managing()}>
         <div class="setting-card crimson-save-options">
           <SettingRow label={translate("Save folder")} description={
-            <Show when={props.game.saveDir} fallback={translate("Not set")}>
-              {(folder) => <span class="settings-folder-path" title={folder()}>{folder()}</span>}
+            <Show when={props.game.saveDir} fallback={translate("Check the game folder for MicrosoftGame.config.")}>
+              {(folder) => <>
+                <span class="settings-folder-path" title={folder()}>{folder()}</span>
+                <span class="crimson-story-status" role="status">{localStatus()}</span>
+              </>}
             </Show>
           }>
             <div class="input-row">
@@ -163,12 +164,11 @@ export function SavesDialog(props: { game: Game; manage?: boolean }) {
                   {translate("Find automatically")}
                 </Button>
               </Show>
-              <Button size="sm" disabled={busy()} onClick={() => void chooseSaveFolder()}>{translate("Browse…")}</Button>
             </div>
           </SettingRow>
           <Switch
             label={translate("Back up saves automatically")}
-            description={translate("Keep a save backup before the first launch and after each session.")}
+            description={translate("Keep up to 20 local backups. Back up existing saves before first play and changes after each session.")}
             checked={props.game.backupSaves}
             disabled={busy()}
             onChange={(enabled) => void withBusy(() => patchGame(props.game.id, { backupSaves: enabled }))}
@@ -180,6 +180,10 @@ export function SavesDialog(props: { game: Game; manage?: boolean }) {
           <Button size="sm" disabled={busy() || gameBusy() || !props.game.saveDir}
             onClick={() => void withBusy(() => backupSaves(props.game.id))}>{translate("Back up now")}</Button>
         </div>
+        <p class="crimson-backup-path" title={backupPath()}>{backupPath()}</p>
+        <Show when={(backups()?.length ?? 0) > 0}>
+          <p class="panel-note">{translate("Restoring replaces progress and game settings. CrimsonRun backs up the current files first.")}</p>
+        </Show>
       </Show>
       <Show when={(backups() ?? []).length > 0} fallback={<p class="panel-note">{translate(backups.loading ? "Reading backups…" : "No backups yet.")}</p>}>
         <ul class="backup-list">
@@ -204,7 +208,7 @@ export function SavesDialog(props: { game: Game; manage?: boolean }) {
                     {translate("Cancel")}
                   </Button>
                   <Button size="sm" variant="primary" loading={busy()} disabled={gameBusy()} onClick={() => void restore(b.id)}>
-                    {translate("Confirm")}
+                    {translate("Restore this backup")}
                   </Button>
                 </Show>
               </li>

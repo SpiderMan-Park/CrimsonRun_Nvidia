@@ -1,7 +1,7 @@
 import { createEffect, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { api, errorText } from "../lib/api";
 import { language, translate, translateBackend, type Message } from "../lib/i18n";
-import { crimsonImageLabel, crimsonPlanLabel, selectedCrimsonMode } from "../lib/crimsonLaunch";
+import { crimsonModeLabel, crimsonImageLabel, crimsonPlanLabel, selectedCrimsonMode } from "../lib/crimsonLaunch";
 import { openCrimsonPage, setDialog, store } from "../lib/store";
 import { toast } from "../lib/toast";
 import type { Game, CrimsonCacheStatus, CrimsonRun } from "../lib/types";
@@ -27,10 +27,8 @@ const outcomes: Record<CrimsonRun["outcome"], Message> = {
 };
 
 function modeLabel(run: CrimsonRun) {
-  if (run.options) return crimsonPlanLabel(run.options);
-  return translate(run.mode === "smooth" ? "Series S · 2× frame generation"
-    : run.mode === "native" ? "Series X · frame generation off"
-      : run.mode === "custom" ? "Custom" : "Preset unavailable");
+  if (run.options) return [run.mode && crimsonModeLabel(run.mode), crimsonPlanLabel(run.options)].filter(Boolean).join(" · ");
+  return run.mode ? crimsonModeLabel(run.mode) : translate("Preset unavailable");
 }
 
 function time(value: number) {
@@ -77,6 +75,10 @@ function CrimsonCachePanel(props: { gameId: string }) {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   const running = () => status().phase === "running";
+  const [full, setFull] = createSignal(false);
+  const emptyBook = () => status().lines.some((s) => s.includes("no pipeline records yet"));
+  const noUsed = () => !status().full && status().lines.some((s) => s.includes("pipelines known, 0 to warm"));
+
   const playing = () => !!store.running[props.gameId] || !!store.launching[props.gameId];
   const messages: Record<CrimsonCacheStatus["phase"], Message> = {
     idle: "Prepare recorded pipelines for future launches. The first pass can take a while.",
@@ -87,14 +89,15 @@ function CrimsonCachePanel(props: { gameId: string }) {
   };
 
   let request = 0;
-  async function refresh(action?: "start" | "pause") {
+  async function refresh(action?: "start" | "startAll" | "pause") {
     const current = ++request;
     if (action) setBusy(true);
     try {
       const game = store.games.find((entry) => entry.id === props.gameId);
-      const mode = action === "start" && game ? selectedCrimsonMode(game) : undefined;
+      const mode = (action === "start" || action === "startAll") && game ? selectedCrimsonMode(game) : undefined;
       const result = await api.crimsonCache(props.gameId, action, mode);
       if (current === request) {
+        if (result.full != null && result.phase !== "idle") setFull(result.full);
         setStatus(result);
         setError("");
       }
@@ -114,13 +117,40 @@ function CrimsonCachePanel(props: { gameId: string }) {
   return (
     <section class="panel crimson-cache-panel">
       <header class="panel-header-inline">
-        <h2 class="panel-title">{translate("Graphics cache")}</h2>
+        <h2 class="panel-title">{translate("Prepare shaders & pipelines")}</h2>
         <Button size="sm" loading={busy()} disabled={playing() && !running()}
-          onClick={() => void refresh(running() ? "pause" : "start")}>
+          onClick={() => void refresh(running() ? "pause" : full() ? "startAll" : "start")}>
           {translate(running() ? "Pause precompilation" : "Precompile graphics cache")}
         </Button>
       </header>
-      <p class="panel-note" role="status">{translate(messages[status().phase])}</p>
+      <div class="crimson-scope">
+        <div class="crimson-pages" role="group" aria-label={translate("Pipeline scope")}>
+          <button type="button" aria-pressed={!full()} disabled={busy() || running()} onClick={() => setFull(false)}>
+            {translate("Previously used · Recommended")}
+          </button>
+          <button type="button" aria-pressed={full()} disabled={busy() || running()} onClick={() => setFull(true)}>
+            {translate("All known pipelines")}
+          </button>
+        </div>
+        <p class="panel-note">{translate("Both modes scan the shader archive and reuse compatible results. Enter a 3D scene once to record pipelines.")}</p>
+        <p class="panel-note">{translate(full()
+          ? "Prepares every buildable recorded variant. This can take hours. New scenes can still need new pipelines."
+          : "Starts with pipelines drawn during earlier sessions. Completed work survives a pause.")}</p>
+      </div>
+      <Show when={status().phase !== "idle"}>
+        <p class="panel-note" role="status">{translate(emptyBook()
+          ? "Shader pass finished. No pipeline records yet. Play once, then prepare again."
+          : noUsed() ? "No previously used pipelines found. Play a scene or select all known pipelines."
+          : messages[status().phase])}</p>
+      </Show>
+      <Show when={status().cachedShaders != null}>
+        <p class="panel-note">
+          {translate("{count} shaders in the cache", {count: status().cachedShaders ?? 0})}
+          <Show when={status().skippedShaders}>
+            {" · "}{translate("{count} could not be translated", {count: status().skippedShaders ?? 0})}
+          </Show>
+        </p>
+      </Show>
       <Show when={status().options}>{(options) => (
         <p class="panel-note">
           {translate("Launch configuration")} · {translate(options().console === "seriesS" ? "Series S" : "Series X")} · {crimsonImageLabel(options())}

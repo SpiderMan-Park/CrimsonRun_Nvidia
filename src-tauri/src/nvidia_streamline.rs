@@ -1,4 +1,4 @@
-//! Verified, embedded x64 DLLs from NVIDIA Streamline 2.14.16.
+//! NVIDIA Streamline 2.14.16 with its three Microsoft x64 app-local runtime libraries.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -15,6 +15,11 @@ const PAYLOAD: &[u8] = include_bytes!("../assets/nvidia-streamline-2.14.16.bin")
 #[cfg(not(crimson_embedded_streamline))]
 const PAYLOAD: &[u8] = &[];
 
+#[cfg(crimson_embedded_streamline)]
+const VC: &[u8] = include_bytes!("../assets/vc-runtime.bin");
+#[cfg(not(crimson_embedded_streamline))]
+const VC: &[u8] = &[];
+
 #[derive(Deserialize)]
 struct Dll<'a> {
     name: &'a str,
@@ -22,16 +27,38 @@ struct Dll<'a> {
     sha256: &'a str,
 }
 
-fn manifest() -> [Dll<'static>; 6] {
-    serde_json::from_str(include_str!("../assets/nvidia-streamline-2.14.16.json"))
-        .expect("built-in Streamline manifest")
+fn manifest() -> Vec<Dll<'static>> {
+    let mut files: Vec<Dll<'static>> = serde_json::from_str(include_str!("../assets/nvidia-streamline-2.14.16.json"))
+        .expect("built-in Streamline manifest");
+    let vc: [Dll<'static>; 3] =
+        serde_json::from_str(include_str!("../assets/vc-runtime.json")).expect("built-in Microsoft runtime manifest");
+    files.extend(vc);
+    files
+}
+
+pub fn embedded() -> bool {
+    !PAYLOAD.is_empty() && !VC.is_empty()
+}
+
+fn valid_dll(directory: &Path, dll: &Dll<'_>) -> bool {
+    let path = directory.join(dll.name);
+    if !path
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == dll.size as u64)
+    {
+        return false;
+    }
+    fs::read(&path).is_ok_and(|bytes| {
+        let hash: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        hash == dll.sha256
+    })
 }
 
 pub fn missing(directory: &Path) -> Vec<&'static str> {
     let interrupted = directory.join(MARKER).exists();
     manifest()
         .into_iter()
-        .filter(|dll| interrupted || !directory.join(dll.name).metadata().is_ok_and(|meta| meta.is_file() && meta.len() > 0))
+        .filter(|dll| interrupted || !valid_dll(directory, dll))
         .map(|dll| dll.name)
         .collect()
 }
@@ -42,14 +69,19 @@ pub fn install(directory: &Path) -> Result<(), String> {
         "license.txt",
         include_bytes!("../assets/nvidia-streamline-license.txt").to_vec(),
     ));
-    publish(directory, files)
+    publish(directory, files)?;
+    if !missing(directory).is_empty() {
+        return Err("The installed NVIDIA components could not be verified.".into());
+    }
+    Ok(())
 }
 
 fn unpack() -> Result<Vec<(&'static str, Vec<u8>)>, String> {
-    if PAYLOAD.is_empty() {
+    if !embedded() {
         return Err("This build has no embedded NVIDIA components.".into());
     }
-    let mut payload = PAYLOAD;
+    let combined = [PAYLOAD, VC].concat();
+    let mut payload = &combined[..];
     let mut files = Vec::new();
     for dll in manifest() {
         let invalid = || format!("Could not verify NVIDIA component {}.", dll.name);
@@ -61,7 +93,10 @@ fn unpack() -> Result<Vec<(&'static str, Vec<u8>)>, String> {
             .take(dll.size as u64 + 1)
             .read_to_end(&mut decoded)
             .map_err(|_| invalid())?;
-        let digest: String = Sha256::digest(&decoded).iter().map(|byte| format!("{byte:02x}")).collect();
+        let digest: String = Sha256::digest(&decoded)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         if decoded.len() != dll.size || digest != dll.sha256 {
             return Err(invalid());
         }
@@ -96,9 +131,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn restores_the_app_local_vc_runtime_without_system_installation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        install(root).unwrap();
+        for name in ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"] {
+            fs::remove_file(root.join(name)).unwrap();
+        }
+        assert_eq!(missing(root).len(), 3);
+        install(root).unwrap();
+        assert!(missing(root).is_empty());
+    }
+
+    #[test]
+    fn rejects_a_modified_library_of_identical_size() {
+        let dir = tempfile::tempdir().unwrap();
+        install(dir.path()).unwrap();
+        let file = dir.path().join("sl.pcl.dll");
+        let mut data = fs::read(&file).unwrap();
+        data[128] ^= 1;
+        fs::write(&file, data).unwrap();
+        assert_eq!(missing(dir.path()), ["sl.pcl.dll"]);
+        install(dir.path()).unwrap();
+        assert!(missing(dir.path()).is_empty());
+    }
+
+    #[test]
     fn installs_the_verified_embedded_runtime() {
         let directory = tempfile::tempdir().unwrap();
-        assert_eq!(missing(directory.path()).len(), 6);
+        assert_eq!(missing(directory.path()).len(), 9);
         install(directory.path()).unwrap();
         assert!(missing(directory.path()).is_empty());
         for dll in manifest() {

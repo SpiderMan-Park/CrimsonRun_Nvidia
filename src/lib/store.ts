@@ -49,6 +49,9 @@ interface AppStore {
   /** The latest full report per game, for this run of the app. */
   reports: Record<string, VerifyReport | undefined>;
   dataDir: string;
+  embeddedEngine: boolean;
+  embeddedNvidia: boolean;
+  embeddedWebview: boolean;
   hostArch: string;
   hostOs: string;
   repository: string | null;
@@ -67,6 +70,9 @@ export const [store, setStore] = createStore<AppStore>({
   tasks: {},
   reports: {},
   dataDir: "",
+  embeddedEngine: false,
+  embeddedNvidia: false,
+  embeddedWebview: false,
   hostArch: "",
   hostOs: "",
   discordBuiltin: false,
@@ -214,6 +220,9 @@ export async function init() {
       settings: boot.settings,
       running: Object.fromEntries(boot.running.map((r) => [r.gameId, r.startedAt])),
       dataDir: boot.dataDir,
+      embeddedEngine: boot.embeddedEngine,
+      embeddedNvidia: boot.embeddedNvidia,
+      embeddedWebview: boot.embeddedWebview,
       hostArch: boot.hostArch,
       hostOs: boot.hostOs,
       discordBuiltin: boot.discordBuiltin,
@@ -260,6 +269,9 @@ export async function init() {
       if (e.game) upsert(e.game);
       setSavesVersion((v) => v + 1);
       const name = e.game?.name ?? translate("The game");
+      if (e.backupError) toast(translate("Could not back up saves"), {
+        tone: "warning", detail: translateBackend(e.backupError),
+      });
       if (e.startupError || e.stopped) return;
       if (e.exitHint) {
         toast(translate("{game} stopped with an error", { game: name }), {
@@ -344,7 +356,7 @@ export async function launch(
     }
   });
   try {
-    if (!options.runtimes && store.hostOs === "windows") {
+    if (!managed && !options.runtimes && store.hostOs === "windows") {
       const missing = await missingRuntimes(id);
       if (missing.length > 0) {
         setDialog({ type: "runtimes", id, runtimes: missing, crimsonMode });

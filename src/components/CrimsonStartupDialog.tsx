@@ -36,8 +36,6 @@ export function CrimsonStartupDialog(props: { gameId: string }) {
   const activeLabel = (): Message => {
     if (stopping()) return "Stopping Crimson…";
     if (progress().setup?.kind === "nvidia") return "Installing NVIDIA components";
-    if (progress().setup?.kind === "keyPrompts") return "Preparing PC key prompts";
-    if (progress().setup?.kind === "shaderCache") return "Importing the graphics cache";
     if (progress().stage === "preparing" && progress().preparingPipelines) return "Preparing recorded graphics pipelines";
     return steps[step()]?.label ?? "Loading the game";
   };

@@ -281,6 +281,9 @@
 }
 
 .crimson-key-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  column-gap: 20px;
   padding: 0;
   margin: 0;
   list-style: none;
@@ -290,9 +293,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 16px;
+  gap: 8px 12px;
   padding: 9px 2px;
-  min-height: 44px;
+  min-height: 54px;
   border-top: 1px solid var(--cr-border);
 }
 
@@ -300,15 +303,36 @@
   font-weight: 560;
 }
 
-.crimson-key-hint,
 .crimson-key-empty {
   color: var(--cr-text-muted);
   font-size: var(--cr-text-xs);
 }
 
-.crimson-key-hint {
-  display: block;
-  margin-top: 4px;
+.crimson-key-action,
+.crimson-key-feedback {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+
+.crimson-key-feedback {
+  min-height: 28px;
+  justify-content: space-between;
+}
+
+.crimson-pad-input {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 42px;
+  min-height: 24px;
+  padding-inline: 4px;
+  border-radius: 4px;
+  background: var(--cr-bg-sunken);
+  color: var(--cr-text-secondary);
+  font-size: var(--cr-text-xs);
+  white-space: nowrap;
 }
 
 .crimson-key-empty {
@@ -317,23 +341,51 @@
 
 .crimson-keycaps {
   display: flex;
-  flex: 0 1 auto;
-  flex-wrap: wrap;
+  flex: 0 0 auto;
   justify-content: flex-end;
   gap: 5px;
 }
 
-.crimson-keycaps kbd {
+.crimson-key-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 26px;
-  min-height: 25px;
-  padding: 1px 6px;
-  border: 1px solid #0e0e0e;
-  border-radius: 5px;
-  background: #f2f2f2;
-  color: #141414;
+  min-width: 36px;
+  min-height: 29px;
+  padding: 1px 7px;
+  border: 1px solid var(--cr-border-strong);
+  border-radius: 6px;
+  background: var(--cr-bg-sunken);
+  color: var(--cr-text-primary);
   font: 650 var(--cr-text-xs) var(--cr-font-sans);
   white-space: nowrap;
+}
+
+.crimson-key-button kbd {
+  font: inherit;
+}
+
+.crimson-key-button:not(:disabled):hover,
+.crimson-key-button.is-capturing {
+  border-color: var(--cr-accent-text);
+  color: var(--cr-accent-text);
+}
+
+.crimson-key-button:focus-visible {
+  outline: 2px solid var(--cr-accent-text);
+  outline-offset: 2px;
+}
+
+.crimson-key-button:disabled {
+  opacity: .65;
+  cursor: default;
+}
+
+.crimson-key-add,
+.crimson-key-remove {
+  min-width: 23px;
+  padding-inline: 3px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--cr-text-muted);
 }

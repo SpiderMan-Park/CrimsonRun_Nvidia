@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 170 1024 360">
+<defs>
+ <linearGradient id="enamel" x2="0" y2="1" gradientUnits="objectBoundingBox">
+  <stop stop-color="#fffdf9"/><stop offset=".83" stop-color="#e2deeb"/><stop offset="1" stop-color="#b9b6cd"/>
+ </linearGradient>
+ <linearGradient id="blush" x2="0" y2="1"><stop stop-color="#ffafc8"/><stop offset="1" stop-color="#ee729b"/></linearGradient>
+</defs>
+<g stroke-linejoin="round">
+<rect x="25" y="215" width="756" height="286" rx="30" fill="#736985" stroke="#241f36" stroke-width="7"/>
+<rect x="25" y="203" width="756" height="286" rx="30" fill="url(#enamel)" stroke="#241f36" stroke-width="6"/>
+<rect x="39" y="218" width="728" height="248" rx="16" fill="#302940" stroke="#756e87" stroke-width="3"/>
+<g font-family="Segoe UI, sans-serif" font-weight="700" text-anchor="middle">
+<rect x="45" y="229" width="43" height="38" rx="7" fill="#938ea7"/><rect x="45" y="225" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="66" y="250" font-size="16" fill="#362844">Esc</text>
+<rect x="93" y="229" width="43" height="38" rx="7" fill="#938ea7"/><rect x="93" y="225" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="114" y="250" font-size="21" fill="#362844">1</text>
+<rect x="141" y="229" width="43" height="38" rx="7" fill="#938ea7"/><rect x="141" y="225" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="162" y="250" font-size="21" fill="#362844">2</text>
+<rect x="189" y="229" width="43" height="38" rx="7" fill="#938ea7"/><rect x="189" y="225" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="210" y="250" font-size="21" fill="#362844">3</text>
+<rect x="237" y="229" width="43" height="38" rx="7" fill="#938ea7"/><rect x="237" y="225" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="258" y="250" font-size="21" fill="#362844">4</text>
+<rect x="285" y="229" width="43" height="38" rx="7" fill="#938ea7"/><rect x="285" y="225" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="306" y="250" font-size="21" fill="#362844">5</text>
+<rect x="333" y="229" width="43" height="38" rx="7" fill="#938ea7"/><rect x="333" y="225" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="354" y="250" font-size="21" fill="#362844">6</text>
+<rect x="381" y="229" width="43" height="38" rx="7" fill="#938ea7"/><rect x="381" y="225" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="402" y="250" font-size="21" fill="#362844">7</text>
+<rect x="429" y="229" width="43" height="38" rx="7" fill="#938ea7"/><rect x="429" y="225" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="450" y="250" font-size="21" fill="#362844">8</text>
+<rect x="477" y="229" width="43" height="38" rx="7" fill="#938ea7"/><rect x="477" y="225" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="498" y="250" font-size="21" fill="#362844">9</text>
+<rect x="525" y="229" width="43" height="38" rx="7" fill="#938ea7"/><rect x="525" y="225" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="546" y="250" font-size="21" fill="#362844">0</text>
+<rect x="573" y="229" width="43" height="38" rx="7" fill="#938ea7"/><rect x="573" y="225" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="594" y="250" font-size="21" fill="#362844">-</text>
+<rect x="621" y="229" width="43" height="38" rx="7" fill="#938ea7"/><rect x="621" y="225" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="642" y="250" font-size="21" fill="#362844">=</text>
+<rect x="669" y="229" width="91" height="38" rx="7" fill="#938ea7"/><rect x="669" y="225" width="91" height="37" rx="7" fill="url(#enamel)"/><text x="714" y="250" font-size="21" fill="#362844">←</text>
+<rect x="45" y="276" width="67" height="38" rx="7" fill="#938ea7"/><rect x="45" y="272" width="67" height="37" rx="7" fill="url(#enamel)"/><text x="78" y="297" font-size="16" fill="#362844">Tab</text>
+<rect x="117" y="276" width="43" height="38" rx="7" fill="#938ea7"/><rect x="117" y="272" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="138" y="297" font-size="21" fill="#362844">Q</text>
+<rect x="165" y="276" width="43" height="38" rx="7" fill="#9f426d"/><rect x="165" y="272" width="43" height="37" rx="7" fill="url(#blush)"/><text x="186" y="297" font-size="21" fill="#362844">W</text>
+<rect x="213" y="276" width="43" height="38" rx="7" fill="#938ea7"/><rect x="213" y="272" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="234" y="297" font-size="21" fill="#362844">E</text>
+<rect x="261" y="276" width="43" height="38" rx="7" fill="#938ea7"/><rect x="261" y="272" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="282" y="297" font-size="21" fill="#362844">R</text>
+<rect x="309" y="276" width="43" height="38" rx="7" fill="#938ea7"/><rect x="309" y="272" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="330" y="297" font-size="21" fill="#362844">T</text>
+<rect x="357" y="276" width="43" height="38" rx="7" fill="#938ea7"/><rect x="357" y="272" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="378" y="297" font-size="21" fill="#362844">Y</text>
+<rect x="405" y="276" width="43" height="38" rx="7" fill="#938ea7"/><rect x="405" y="272" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="426" y="297" font-size="21" fill="#362844">U</text>
+<rect x="453" y="276" width="43" height="38" rx="7" fill="#938ea7"/><rect x="453" y="272" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="474" y="297" font-size="21" fill="#362844">I</text>
+<rect x="501" y="276" width="43" height="38" rx="7" fill="#938ea7"/><rect x="501" y="272" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="522" y="297" font-size="21" fill="#362844">O</text>
+<rect x="549" y="276" width="43" height="38" rx="7" fill="#938ea7"/><rect x="549" y="272" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="570" y="297" font-size="21" fill="#362844">P</text>
+<rect x="597" y="276" width="43" height="38" rx="7" fill="#938ea7"/><rect x="597" y="272" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="618" y="297" font-size="21" fill="#362844">[</text>
+<rect x="645" y="276" width="43" height="38" rx="7" fill="#938ea7"/><rect x="645" y="272" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="666" y="297" font-size="21" fill="#362844">]</text>
+<rect x="693" y="276" width="67" height="38" rx="7" fill="#938ea7"/><rect x="693" y="272" width="67" height="37" rx="7" fill="url(#enamel)"/><text x="726" y="297" font-size="21" fill="#362844">\</text>
+<rect x="45" y="323" width="79" height="38" rx="7" fill="#938ea7"/><rect x="45" y="319" width="79" height="37" rx="7" fill="url(#enamel)"/><text x="84" y="344" font-size="16" fill="#362844">Caps</text>
+<rect x="129" y="323" width="43" height="38" rx="7" fill="#9f426d"/><rect x="129" y="319" width="43" height="37" rx="7" fill="url(#blush)"/><text x="150" y="344" font-size="21" fill="#362844">A</text>
+<rect x="177" y="323" width="43" height="38" rx="7" fill="#9f426d"/><rect x="177" y="319" width="43" height="37" rx="7" fill="url(#blush)"/><text x="198" y="344" font-size="21" fill="#362844">S</text>
+<rect x="225" y="323" width="43" height="38" rx="7" fill="#9f426d"/><rect x="225" y="319" width="43" height="37" rx="7" fill="url(#blush)"/><text x="246" y="344" font-size="21" fill="#362844">D</text>
+<rect x="273" y="323" width="43" height="38" rx="7" fill="#938ea7"/><rect x="273" y="319" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="294" y="344" font-size="21" fill="#362844">F</text>
+<rect x="321" y="323" width="43" height="38" rx="7" fill="#938ea7"/><rect x="321" y="319" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="342" y="344" font-size="21" fill="#362844">G</text>
+<rect x="369" y="323" width="43" height="38" rx="7" fill="#938ea7"/><rect x="369" y="319" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="390" y="344" font-size="21" fill="#362844">H</text>
+<rect x="417" y="323" width="43" height="38" rx="7" fill="#938ea7"/><rect x="417" y="319" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="438" y="344" font-size="21" fill="#362844">J</text>
+<rect x="465" y="323" width="43" height="38" rx="7" fill="#938ea7"/><rect x="465" y="319" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="486" y="344" font-size="21" fill="#362844">K</text>
+<rect x="513" y="323" width="43" height="38" rx="7" fill="#938ea7"/><rect x="513" y="319" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="534" y="344" font-size="21" fill="#362844">L</text>
+<rect x="561" y="323" width="43" height="38" rx="7" fill="#938ea7"/><rect x="561" y="319" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="582" y="344" font-size="21" fill="#362844">;</text>
+<rect x="609" y="323" width="43" height="38" rx="7" fill="#938ea7"/><rect x="609" y="319" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="630" y="344" font-size="21" fill="#362844">'</text>
+<rect x="657" y="323" width="103" height="38" rx="7" fill="#938ea7"/><rect x="657" y="319" width="103" height="37" rx="7" fill="url(#enamel)"/><text x="708" y="344" font-size="21" fill="#362844">↵</text>
+<rect x="45" y="370" width="103" height="38" rx="7" fill="#938ea7"/><rect x="45" y="366" width="103" height="37" rx="7" fill="url(#enamel)"/><text x="96" y="391" font-size="16" fill="#362844">Shift</text>
+<rect x="153" y="370" width="43" height="38" rx="7" fill="#938ea7"/><rect x="153" y="366" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="174" y="391" font-size="21" fill="#362844">Z</text>
+<rect x="201" y="370" width="43" height="38" rx="7" fill="#938ea7"/><rect x="201" y="366" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="222" y="391" font-size="21" fill="#362844">X</text>
+<rect x="249" y="370" width="43" height="38" rx="7" fill="#938ea7"/><rect x="249" y="366" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="270" y="391" font-size="21" fill="#362844">C</text>
+<rect x="297" y="370" width="43" height="38" rx="7" fill="#938ea7"/><rect x="297" y="366" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="318" y="391" font-size="21" fill="#362844">V</text>
+<rect x="345" y="370" width="43" height="38" rx="7" fill="#938ea7"/><rect x="345" y="366" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="366" y="391" font-size="21" fill="#362844">B</text>
+<rect x="393" y="370" width="43" height="38" rx="7" fill="#938ea7"/><rect x="393" y="366" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="414" y="391" font-size="21" fill="#362844">N</text>
+<rect x="441" y="370" width="43" height="38" rx="7" fill="#938ea7"/><rect x="441" y="366" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="462" y="391" font-size="21" fill="#362844">M</text>
+<rect x="489" y="370" width="43" height="38" rx="7" fill="#938ea7"/><rect x="489" y="366" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="510" y="391" font-size="21" fill="#362844">,</text>
+<rect x="537" y="370" width="43" height="38" rx="7" fill="#938ea7"/><rect x="537" y="366" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="558" y="391" font-size="21" fill="#362844">.</text>
+<rect x="585" y="370" width="43" height="38" rx="7" fill="#938ea7"/><rect x="585" y="366" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="606" y="391" font-size="21" fill="#362844">/</text>
+<rect x="633" y="370" width="43" height="38" rx="7" fill="#938ea7"/><rect x="633" y="366" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="654" y="391" font-size="21" fill="#362844">↑</text>
+<rect x="681" y="370" width="79" height="38" rx="7" fill="#938ea7"/><rect x="681" y="366" width="79" height="37" rx="7" fill="url(#enamel)"/><text x="720" y="391" font-size="16" fill="#362844">Shift</text>
+<rect x="45" y="417" width="55" height="38" rx="7" fill="#938ea7"/><rect x="45" y="413" width="55" height="37" rx="7" fill="url(#enamel)"/><text x="72" y="438" font-size="16" fill="#362844">Ctrl</text>
+<rect x="105" y="417" width="55" height="38" rx="7" fill="#938ea7"/><rect x="105" y="413" width="55" height="37" rx="7" fill="url(#enamel)"/><text x="132" y="438" font-size="21" fill="#362844">◇</text>
+<rect x="165" y="417" width="55" height="38" rx="7" fill="#938ea7"/><rect x="165" y="413" width="55" height="37" rx="7" fill="url(#enamel)"/><text x="192" y="438" font-size="16" fill="#362844">Alt</text>
+<rect x="225" y="417" width="294" height="38" rx="7" fill="#938ea7"/><rect x="225" y="413" width="294" height="37" rx="7" fill="url(#enamel)"/>
+<rect x="524" y="417" width="43" height="38" rx="7" fill="#938ea7"/><rect x="524" y="413" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="545" y="438" font-size="16" fill="#362844">Alt</text>
+<rect x="572" y="417" width="43" height="38" rx="7" fill="#938ea7"/><rect x="572" y="413" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="593" y="438" font-size="16" fill="#362844">Fn</text>
+<rect x="620" y="417" width="43" height="38" rx="7" fill="#938ea7"/><rect x="620" y="413" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="641" y="438" font-size="21" fill="#362844">←</text>
+<rect x="668" y="417" width="43" height="38" rx="7" fill="#938ea7"/><rect x="668" y="413" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="689" y="438" font-size="21" fill="#362844">↓</text>
+<rect x="716" y="417" width="43" height="38" rx="7" fill="#938ea7"/><rect x="716" y="413" width="43" height="37" rx="7" fill="url(#enamel)"/><text x="737" y="438" font-size="21" fill="#362844">→</text></g>
+<path d="M310 477h188" stroke="#615774" stroke-width="4" stroke-linecap="round"/>
+<rect x="816" y="217" width="173" height="280" rx="86" fill="#766980" stroke="#241f36" stroke-width="7"/>
+<rect x="816" y="205" width="173" height="282" rx="86" fill="url(#enamel)" stroke="#241f36" stroke-width="6"/>
+<path d="M902 207v145 M817 330q86 44 171 0" stroke="#534860" stroke-width="6" fill="none"/>
+<rect x="887" y="252" width="30" height="70" fill="url(#blush)" rx="15" stroke="#312942" stroke-width="6"/>
+<path d="M894 276h16m-16 11h16m-16 11h16" stroke="#a14b73" stroke-width="3"/>
+<circle cx="902" cy="378" r="6" fill="#6c5d7d"/>
+</g></svg>

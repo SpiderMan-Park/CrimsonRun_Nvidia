@@ -720,6 +720,56 @@ body[data-dialog-open] .content {
   overflow-wrap: anywhere;
 }
 
+/* Runtime notices and local save status */
+.about-details .about-row {
+  padding-block: var(--cr-space-2);
+}
+
+.about-details .about-row dt {
+  flex-shrink: 0;
+  max-width: 45%;
+}
+
+.about-details .about-row dd,
+.crimson-licenses {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.crimson-licenses summary {
+  color: var(--cr-text-primary);
+  cursor: pointer;
+}
+
+.crimson-licenses pre {
+  white-space: pre-wrap;
+  max-height: 40vh;
+  overflow: auto;
+  padding: var(--cr-space-3);
+  font: inherit;
+  font-size: var(--cr-text-sm);
+}
+
+.dialog-body:has(> .crimson-save-options),
+.dialog-body:has(> .backup-list) {
+  grid-auto-rows: max-content;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.crimson-story-status {
+  display: block;
+  margin-top: var(--cr-space-1);
+  color: var(--cr-text-primary);
+}
+
+.crimson-backup-path {
+  margin: 0;
+  color: var(--cr-text-muted);
+  font-size: var(--cr-text-sm);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 /* Save backups */
 
 .backup-list {

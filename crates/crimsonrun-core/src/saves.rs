@@ -9,9 +9,7 @@
 //!
 //! Restoring never loses data: the current saves are backed up first.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -43,7 +41,7 @@ pub struct SaveBackup {
     pub reason: BackupReason,
     pub files: u64,
     pub bytes: u64,
-    /// Changes when any file's path, size or modification time changes.
+    /// Versioned digest of file paths and contents. Older backups used metadata alone.
     pub fingerprint: String,
 }
 
@@ -174,32 +172,90 @@ fn summarize(dir: &Path) -> (u64, u64, Option<u64>) {
     (files, bytes, newest)
 }
 
+// Never follow a nested symlink/junction or silently leave it out of a snapshot.
+fn regular_tree_entry(entry: &walkdir::DirEntry) -> Result<()> {
+    let meta = fs::symlink_metadata(entry.path()).map_err(|e| Error::io("inspect", entry.path(), e))?;
+    #[cfg(windows)]
+    let link = {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT
+    };
+    #[cfg(not(windows))]
+    let link = meta.is_symlink();
+    if link || !(meta.is_dir() || meta.is_file()) {
+        return Err(Error::invalid("The save folder contains a link or a special file."));
+    }
+    Ok(())
+}
+
 fn fingerprint(dir: &Path) -> Result<(String, u64, u64)> {
-    let mut entries = Vec::new();
+    let mut hash = blake3::Hasher::new();
+    let (mut files, mut bytes) = (0, 0);
     for entry in WalkDir::new(dir).sort_by_file_name() {
         let entry = entry.map_err(|e| walk_error(e, dir))?;
+        regular_tree_entry(&entry)?;
         if !entry.file_type().is_file() {
             continue;
         }
-        let meta = entry
-            .metadata()
-            .map_err(|e| Error::io("read", entry.path(), e.into()))?;
-        let modified = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos())
-            .unwrap_or_default();
-        entries.push((
-            entry.path().strip_prefix(dir).unwrap_or(entry.path()).to_path_buf(),
-            meta.len(),
-            modified,
+        let path = entry.path();
+        let rel = path.strip_prefix(dir).expect("walked under root");
+        for part in rel.components() {
+            hash.update(part.as_os_str().as_encoded_bytes());
+            hash.update(b"\0");
+        }
+        hash.update(b"\0");
+        let file = fs::File::open(path).map_err(|e| Error::io("read", path, e))?;
+        let len = file.metadata().map_err(|e| Error::io("inspect", path, e))?.len();
+        hash.update(&len.to_le_bytes());
+        hash.update_reader(file).map_err(|e| Error::io("read", path, e))?;
+        files += 1;
+        bytes += len;
+    }
+    Ok((format!("b3:{}", hash.finalize().to_hex()), files, bytes))
+}
+
+fn separate(from: &Path, to: &Path) -> Result<()> {
+    let a = fs::canonicalize(from).map_err(|e| Error::io("inspect", from, e))?;
+    let b = fs::canonicalize(to).map_err(|e| Error::io("inspect", to, e))?;
+    if a.starts_with(&b) || b.starts_with(&a) {
+        return Err(Error::invalid("The save and backup folders must be separate."));
+    }
+    Ok(())
+}
+
+fn stage_in(parent: &Path) -> Result<tempfile::TempDir> {
+    fs::create_dir_all(parent).map_err(|e| Error::io("create", parent, e))?;
+    tempfile::Builder::new()
+        .prefix(".crimson-staging-")
+        .tempdir_in(parent)
+        .map_err(|e| Error::io("stage", parent, e))
+}
+
+/// Adopt a registered old save exactly once. Never change the original.
+pub fn adopt(from: &Path, to: &Path) -> Result<()> {
+    if to.exists() {
+        return Ok(());
+    }
+    let parent = to.parent().ok_or_else(|| Error::invalid("Invalid save folder."))?;
+    let staging = stage_in(parent)?;
+    separate(from, staging.path())?;
+    let copy = staging.path().join(FILES);
+    let expected = fingerprint(from)?;
+    copy_tree(from, &copy)?;
+    if fingerprint(&copy)? != expected {
+        return Err(Error::invalid(
+            "The save changed during copying. Close the game and retry.",
         ));
     }
-    let mut hasher = DefaultHasher::new();
-    entries.hash(&mut hasher);
-    let bytes = entries.iter().map(|e| e.1).sum();
-    Ok((format!("{:016x}", hasher.finish()), entries.len() as u64, bytes))
+    fs::rename(copy, to).map_err(|e| Error::io("publish", to, e))
+}
+
+fn sequence(id: &str) -> Option<(u64, u64)> {
+    let (stamp, suffix) = id.split_once('-').unwrap_or((id, "1"));
+    if !stamp.bytes().chain(suffix.bytes()).all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some((stamp.parse().ok()?, suffix.parse().ok()?))
 }
 
 /// Lists a game's backups, newest first. Unreadable entries are skipped.
@@ -209,9 +265,18 @@ pub fn list(backups: &Path) -> Vec<SaveBackup> {
     };
     let mut list: Vec<SaveBackup> = entries
         .flatten()
-        .filter_map(|e| read_json::<SaveBackup>(&e.path().join(META)).ok().flatten())
+        .filter_map(|e| {
+            let name = e.file_name();
+            let id = name.to_str()?;
+            sequence(id)?;
+            if !e.file_type().ok()?.is_dir() {
+                return None;
+            }
+            let record = read_json::<SaveBackup>(&e.path().join(META)).ok()??;
+            (record.id == id).then_some(record)
+        })
         .collect();
-    list.sort_by(|a, b| b.at.cmp(&a.at).then(b.id.cmp(&a.id)));
+    list.sort_by(|a, b| b.at.cmp(&a.at).then(sequence(&b.id).cmp(&sequence(&a.id))));
     list
 }
 
@@ -223,67 +288,103 @@ pub fn backup(save_dir: &Path, backups: &Path, reason: BackupReason) -> Result<O
     if !save_dir.is_dir() {
         return Ok(None);
     }
-    let (fingerprint, files, bytes) = fingerprint(save_dir)?;
+    let (digest, files, bytes) = fingerprint(save_dir)?;
     if files == 0 {
         return Ok(None);
     }
     let forced = matches!(reason, BackupReason::Manual | BackupReason::BeforeRestore);
-    if !forced
-        && list(backups)
-            .first()
-            .is_some_and(|latest| latest.fingerprint == fingerprint)
-    {
+    if !forced && list(backups).first().is_some_and(|latest| latest.fingerprint == digest) {
         return Ok(None);
     }
 
-    let at = now_secs();
-    let mut id = format!("{at}");
-    let mut n = 1;
-    while backups.join(&id).exists() {
-        n += 1;
-        id = format!("{at}-{n}");
+    let staging = stage_in(backups)?;
+    separate(save_dir, backups)?;
+    let staged = staging.path().join("record");
+    copy_tree(save_dir, &staged.join(FILES))?;
+    if fingerprint(&staged.join(FILES))? != (digest.clone(), files, bytes) {
+        return Err(Error::invalid(
+            "The save changed during copying. Close the game and retry.",
+        ));
     }
-    let target = backups.join(&id);
-    copy_tree(save_dir, &target.join(FILES))?;
+    // Never recycle a suffix pruned earlier in this second.
+    let at = now_secs();
+    let last = list(backups)
+        .iter()
+        .filter_map(|b| sequence(&b.id))
+        .filter(|(stamp, _)| *stamp == at)
+        .map(|(_, n)| n)
+        .max()
+        .unwrap_or(0);
+    let mut n = last.saturating_add(1);
+    let id = loop {
+        let id = if n == 1 { format!("{at}") } else { format!("{at}-{n}") };
+        if !backups.join(&id).exists() {
+            break id;
+        }
+        n = n
+            .checked_add(1)
+            .ok_or_else(|| Error::invalid("Invalid backup index."))?;
+    };
     let record = SaveBackup {
         id,
         at,
         reason,
         files,
         bytes,
-        fingerprint,
+        fingerprint: digest,
     };
-    write_json_atomic(&target.join(META), &record)?;
+    write_json_atomic(&staged.join(META), &record)?;
+    let target = backups.join(&record.id);
+    fs::rename(&staged, &target).map_err(|e| Error::io("publish", &target, e))?;
     prune(backups, KEEP_BACKUPS);
     Ok(Some(record))
 }
 
-/// Puts a backup back into `save_dir`, after backing up what is there now.
+/// Stage and verify the requested snapshot before a safety backup can prune it.
+/// On the same volume, swap whole directories. Roll back on a failed publish.
 pub fn restore(backups: &Path, backup_id: &str, save_dir: &Path) -> Result<Option<SaveBackup>> {
-    if backup_id.contains(['/', '\\']) || backup_id.contains("..") {
-        return Err(Error::invalid("That backup does not exist."));
-    }
+    let record = list(backups)
+        .into_iter()
+        .find(|r| r.id == backup_id)
+        .ok_or_else(|| Error::invalid("That backup does not exist."))?;
     let source = backups.join(backup_id).join(FILES);
-    if !source.is_dir() {
-        return Err(Error::invalid("That backup does not exist."));
+    if !source.is_dir() || record.files == 0 {
+        return Err(Error::invalid("That backup is empty or incomplete."));
+    }
+    if save_dir.exists() {
+        separate(save_dir, backups)?;
+    }
+    let parent = save_dir
+        .parent()
+        .ok_or_else(|| Error::invalid("Invalid save folder."))?;
+    let staging = stage_in(parent)?;
+    separate(backups, staging.path())?;
+    let copy = staging.path().join(FILES);
+    copy_tree(&source, &copy)?;
+    let (digest, files, bytes) = fingerprint(&copy)?;
+    // Old backups have no content digest. Their saved counts still catch truncation.
+    if files != record.files
+        || bytes != record.bytes
+        || (record.fingerprint.starts_with("b3:") && record.fingerprint != digest)
+    {
+        return Err(Error::invalid(
+            "Backup verification failed. The current save was left untouched.",
+        ));
     }
     let safety = backup(save_dir, backups, BackupReason::BeforeRestore)?;
-
-    if save_dir.is_dir() {
-        for entry in fs::read_dir(save_dir)
-            .map_err(|e| Error::io("read", save_dir, e))?
-            .flatten()
-        {
-            let path = entry.path();
-            let removed = if path.is_dir() {
-                fs::remove_dir_all(&path)
-            } else {
-                fs::remove_file(&path)
-            };
-            removed.map_err(|e| Error::io("replace", &path, e))?;
-        }
+    let previous = staging.path().join("previous");
+    let existed = save_dir.is_dir();
+    if existed {
+        fs::rename(save_dir, &previous).map_err(|e| Error::io("stage", save_dir, e))?;
     }
-    copy_tree(&source, save_dir)?;
+    if let Err(e) = fs::rename(&copy, save_dir) {
+        if existed && let Err(rollback) = fs::rename(&previous, save_dir) {
+            // Preserve the old tree even if Windows locks the directory during rollback.
+            let _ = staging.keep();
+            return Err(Error::io("recover the previous save from", &previous, rollback));
+        }
+        return Err(Error::io("restore", save_dir, e));
+    }
     Ok(safety)
 }
 
@@ -296,7 +397,15 @@ pub fn mirror(backups: &Path, dest: &Path) -> Result<usize> {
         if target.join(META).is_file() {
             continue;
         }
-        copy_tree(&backups.join(&backup.id), &target)?;
+        let staging = stage_in(dest)?;
+        separate(backups, dest)?;
+        let tmp = staging.path().join("record");
+        let src = backups.join(&backup.id);
+        copy_tree(&src, &tmp)?;
+        if fingerprint(&tmp)? != fingerprint(&src)? {
+            return Err(Error::invalid("The backup changed while copying."));
+        }
+        fs::rename(&tmp, &target).map_err(|e| Error::io("mirror", &target, e))?;
         copied += 1;
     }
     prune(dest, KEEP_BACKUPS);
@@ -329,8 +438,9 @@ pub fn prune(backups: &Path, keep: usize) {
 
 fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     fs::create_dir_all(to).map_err(|e| Error::io("create", to, e))?;
-    for entry in WalkDir::new(from).min_depth(1) {
+    for entry in WalkDir::new(from) {
         let entry = entry.map_err(|e| walk_error(e, from))?;
+        regular_tree_entry(&entry)?;
         let rel = entry.path().strip_prefix(from).unwrap_or(entry.path());
         let dest = to.join(rel);
         if entry.file_type().is_dir() {
@@ -426,6 +536,45 @@ mod tests {
         assert_eq!(mirror(&backups, &cloud).unwrap(), 0, "already mirrored");
         assert_eq!(list(&cloud).len(), 1);
         assert_eq!(folder_name("GTA: Vice/City?"), "GTA Vice City");
+    }
+
+    #[test]
+    fn restores_oldest_at_capacity_after_safety_copy() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("saves");
+        let dest = d.path().join("backups");
+        fs::create_dir(&src).unwrap();
+        for n in 0..KEEP_BACKUPS {
+            fs::write(src.join("slot"), [n as u8]).unwrap();
+            backup(&src, &dest, BackupReason::Manual).unwrap();
+        }
+        let oldest = list(&dest).pop().unwrap();
+        assert_eq!(fs::read(dest.join(&oldest.id).join(FILES).join("slot")).unwrap(), [0]);
+        let safety = restore(&dest, &oldest.id, &src).unwrap().unwrap();
+        assert_eq!(list(&dest).len(), KEEP_BACKUPS);
+        assert_eq!(fs::read(src.join("slot")).unwrap(), [0]);
+        assert_eq!(
+            fs::read(dest.join(safety.id).join(FILES).join("slot")).unwrap(),
+            [(KEEP_BACKUPS - 1) as u8]
+        );
+    }
+
+    #[test]
+    fn catches_same_size_corruption_and_ignores_timestamp_only_changes() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("saves");
+        let dest = d.path().join("backups");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("slot"), "day1").unwrap();
+        let b = backup(&src, &dest, BackupReason::Manual).unwrap().unwrap();
+        fs::write(src.join("slot"), "day1").unwrap();
+        assert!(backup(&src, &dest, BackupReason::AfterSession).unwrap().is_none());
+        fs::write(src.join("slot"), "day2").unwrap();
+        fs::write(dest.join(&b.id).join(FILES).join("slot"), "lost").unwrap();
+        assert!(restore(&dest, &b.id, &src).is_err());
+        assert_eq!(fs::read(src.join("slot")).unwrap(), b"day2");
+        assert_eq!(list(&dest).len(), 1);
+        assert!(backup(&src, &src, BackupReason::Manual).is_err());
     }
 
     #[test]

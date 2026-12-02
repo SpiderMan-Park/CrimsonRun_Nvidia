@@ -2,17 +2,18 @@
 
 use std::{collections::VecDeque, sync::Arc};
 
-use crimsonrun_core::model::{CrimsonLaunchOptions, Game};
+use crimsonrun_core::model::CrimsonLaunchOptions;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::crimson_diagnostics::{SetupProgress, Stage, StartupConsole, StartupProgress};
+use crate::crimson_diagnostics::{Stage, StartupConsole, StartupProgress};
 use crate::{crimson, crimson_portable, sessions, state::AppState};
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
     Start,
+    StartAll,
     Pause,
 }
 
@@ -31,7 +32,10 @@ enum Phase {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     phase: Phase,
+    full: bool,
     options: Option<CrimsonLaunchOptions>,
+    cached_shaders: Option<u64>,
+    skipped_shaders: Option<u64>,
     lines: VecDeque<String>,
 }
 
@@ -39,6 +43,7 @@ pub struct Preparation {
     game_id: String,
     console: Arc<StartupConsole>,
     phase: Phase,
+    full: bool,
     #[cfg(windows)]
     process: Option<process::PreparationProcess>,
 }
@@ -74,41 +79,10 @@ impl Preparation {
 
     fn status(&self) -> Status {
         let progress = self.console.advance(Stage::Starting);
-        Status { phase: self.phase, options: progress.planned_options, lines: progress.lines }
-    }
-}
-
-pub(crate) fn prepare_assets(
-    game: &Game, adapter: Option<&str>, progress: &mut StartupProgress,
-    mut report: impl FnMut(&StartupProgress),
-) {
-    let patch = crate::crimson_cache_patch::pending(game).and_then(|pending| {
-        let Some(install) = pending else { return Ok(None) };
-        progress.setup = Some(SetupProgress::ShaderCache);
-        report(progress);
-        install.run().map(Some)
-    });
-    match patch {
-        Ok(Some(recipes)) => progress.lines.push_back(crate::crimson_cache_patch::installed_line(recipes)),
-        Ok(None) => {}
-        Err(error) => progress.lines.push_back(format!("Graphics cache patch: {error}")),
-    }
-
-    let seed = crate::crimson_shader_seed::pending(game, adapter).and_then(|pending| {
-        let Some(install) = pending else { return Ok(None) };
-        progress.setup = Some(SetupProgress::ShaderCache);
-        report(progress);
-        install.run().map(Some)
-    });
-    match seed {
-        Ok(Some(cache)) => progress.lines.push_back(format!(
-            "Built-in shader cache available. {} entries added from {}.",
-            cache.written, cache.entries
-        )),
-        Ok(None) => {}
-        Err(error) => {
-            progress.notice = Some("The built-in shader cache could not be installed. Crimson will prepare shaders normally.".into());
-            progress.lines.push_back(error.to_string());
+        Status {
+            phase: self.phase, full: self.full, options: progress.planned_options,
+            cached_shaders: progress.cached_shaders, skipped_shaders: progress.skipped_shaders,
+            lines: progress.lines,
         }
     }
 }
@@ -122,7 +96,7 @@ pub fn request(
         work.poll()?;
     }
     match action {
-        Some(Action::Start) => {
+        Some(Action::Start | Action::StartAll) => {
             if preparation.as_ref().is_some_and(|work| matches!(work.phase, Phase::Running)) {
                 return Err("Cache preparation is already running.".into());
             }
@@ -136,26 +110,21 @@ pub fn request(
             if sessions::engine_is_running(executable) {
                 return Err("Close Crimson before preparing the graphics cache.".into());
             }
-            if !crimson_portable::prepare_engine(executable)? {
-                return Err("Graphics cache preparation needs the Crimson bundled with this launcher.".into());
-            }
-            let (mode, mut options) = status.launch_plan(&game, mode, true)?;
-            // Offline pipeline preparation does not start the presentation runtime.
-            options.frame_generation = 1;
+            crimson_portable::prepare_engine(executable)?;
+            let (mode, options) = status.prewarm_plan(&game, mode)?;
             let game = crimson::launch_game(&game, options, &status)?;
             #[cfg(windows)]
             {
-                let mut progress = StartupProgress {
+                let progress = StartupProgress {
                     planned_mode: Some(mode),
                     planned_options: Some(options),
                     ..StartupProgress::default()
                 };
-                prepare_assets(&game, status.adapter_name().as_deref(), &mut progress, |_| {});
-                progress.setup = None;
                 let console = Arc::new(StartupConsole::new(progress));
-                let process = process::PreparationProcess::start(&game, &console)?;
+                let full = matches!(action, Some(Action::StartAll));
+                let process = process::PreparationProcess::start(&game, &console, full)?;
                 *preparation = Some(Preparation {
-                    game_id: game_id.to_owned(), console, phase: Phase::Running, process: Some(process),
+                    game_id: game_id.to_owned(), console, full, phase: Phase::Running, process: Some(process),
                 });
             }
             #[cfg(not(windows))]
@@ -202,7 +171,7 @@ mod process {
     }
 
     impl PreparationProcess {
-        pub fn start(game: &Game, console: &Arc<StartupConsole>) -> Result<Self, String> {
+        pub fn start(game: &Game, console: &Arc<StartupConsole>, full: bool) -> Result<Self, String> {
             let result = (|| -> Result<Self, Box<dyn std::error::Error>> {
                 // Keep the entire compiler tree attached to the launcher. The executable
                 // waits on stdin until the tree is assigned and both logs are being drained.
@@ -215,7 +184,7 @@ mod process {
                         (&raw const limits).cast(), size_of_val(&limits) as u32)?;
                 }
                 let mut child = launch::command(game, None)?
-                    .arg("--prewarm")
+                    .arg(if full { "--prewarm-all" } else { "--prewarm" })
                     .env("CRIMSONRUN_PREWARM_HANDSHAKE", "1")
                     .creation_flags(CREATE_NO_WINDOW.0)
                     .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())

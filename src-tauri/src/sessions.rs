@@ -48,6 +48,7 @@ pub enum SessionEvent {
         /// A plain explanation when the exit code points at a known problem.
         exit_hint: Option<String>,
         startup_error: Option<String>,
+        backup_error: Option<String>,
         stopped: bool,
         game: Option<Box<Game>>,
     },
@@ -70,7 +71,7 @@ pub fn launch(
         return Err("This game is already running.".into());
     }
     let stored = state.library().get(id).map_err(|e| e.to_string())?.clone();
-    let run_id = if preset.is_some() || crimson::uses_automatic_preset(&stored) {
+    let run_id = if preset.is_some() || crimson::is_crimson(&stored) {
         let mut runs = state.runs();
         if runs.has_active() {
             return Err("A Crimson session is already being tracked.".into());
@@ -174,23 +175,17 @@ fn prepare_crimson(
     if engine_is_running(executable) {
         return Err("Crimson is already running from this folder.".into());
     }
-    let bundled = crate::crimson_portable::prepare_engine(executable)?;
-
-    let explicit = request.and_then(crimson::ModeRequest::preset);
-    let (mut mode, mut options) = status.launch_plan(game, request, bundled)?;
-
-    if !crate::crimson_prompts::installed(&game.install_dir) {
-        progress.setup = Some(SetupProgress::KeyPrompts);
-        report_startup(app, &game.id, progress);
-        match crate::crimson_prompts::prepare(&game.install_dir) {
-            Ok(true) => {}
-            Ok(false) => progress.notice = Some("This game build uses its existing button prompts.".into()),
-            Err(error) => {
-                progress.notice = Some("The PC prompts could not be installed. Using the current prompts.".into());
-                progress.lines.push_back(error);
-            }
-        }
+    crate::crimson_portable::prepare_engine(executable)?;
+    if crimson::saves_dir(game).is_none() {
+        return Err("Check the TitleId in MicrosoftGame.config before starting the game.".into());
     }
+    let registered = crimson::register_saves(&mut state.library(), game.clone())?;
+    if registered.save_dir != game.save_dir || registered.crimson_launch_options != game.crimson_launch_options {
+        let _ = app.emit(GAME_EVENT, &registered);
+    }
+    let game = &registered;
+    let explicit = request.and_then(crimson::ModeRequest::preset);
+    let (mode, mut options) = status.launch_plan(game, request)?;
 
     if options.frame_generation > 1 && !status.frame_generation_available {
         let directory = crimson::streamline_dir(&game.install_dir);
@@ -205,21 +200,10 @@ fn prepare_crimson(
                     report_startup(app, &game.id, progress);
                     return Err("The NVIDIA components could not be installed. You can launch with frame generation off.".into());
                 }
-                if bundled {
-                    options.frame_generation = 1;
-                } else {
-                    mode = crimson::Mode::Native;
-                    options = status.quality_options;
-                }
+                options = options.without_frame_generation();
                 progress.notice = Some("The NVIDIA components could not be installed. Starting with frame generation off.".into());
             }
         }
-    }
-
-    if bundled {
-        crate::crimson_cache::prepare_assets(game, status.adapter_name().as_deref(), progress, |progress| {
-            report_startup(app, &game.id, progress);
-        });
     }
 
     progress.setup = None;
@@ -228,7 +212,7 @@ fn prepare_crimson(
     report_startup(app, &game.id, progress);
     let launch = crimson::launch_game(game, options, &status)?;
     state.runs().planned(
-        run_id, mode, bundled.then_some(options), status.adapter_name(), status.machine_key(),
+        run_id, mode, Some(options), status.adapter_name(), status.machine_key(),
         status.quality_identity,
     );
     Ok(launch)
@@ -585,6 +569,11 @@ fn follow(
     let ended_at = now_secs();
     let state = app.state::<AppState>();
     let stopped = stop.load(Ordering::Relaxed);
+    let session_hint = |exit_code: Option<i32>| {
+        if crimson::is_crimson(&game) && exit_code.is_some_and(|n| matches!(n as u32, 0xC000_0135 | 0xC000_007B)) {
+            Some("A bundled component could not start. Relaunch to verify the local copy, or turn frame generation off.".to_string())
+        } else { exit_hint(exit_code) }
+    };
     let mut startup_error = None;
     if let Some(run) = &mut run {
         let early_exit = !run.console.finished() && !stopped;
@@ -600,13 +589,12 @@ fn follow(
             if let Some(collector) = &mut run.collector {
                 collector.keep_startup_failure(&progress);
             }
-            startup_error = exit_hint(exit_code)
+            startup_error = session_hint(exit_code)
                 .or_else(|| Some("Crimson closed before it displayed a game frame.".into()));
         }
         run.console.finish();
-        state.runs().finish(&run.id, outcome, exit_code, startup_error.clone().or_else(|| exit_hint(exit_code)), run.collector.as_ref());
+        state.runs().finish(&run.id, outcome, exit_code, startup_error.clone().or_else(|| session_hint(exit_code)), run.collector.as_ref());
     }
-    state.sessions().remove(&game.id);
     let updated = state
         .library()
         .record_session(&game.id, started_at, ended_at)
@@ -630,8 +618,11 @@ fn follow(
         let _ = app.emit(GAME_EVENT, &found);
         latest = found;
     }
+    let mut backup_error = None;
+    // Back up the folder the managed engine actually used for this session.
+    let save_dir = if crimson::is_crimson(&game) { &game.save_dir } else { &latest.save_dir };
     if latest.backup_saves
-        && let Some(dir) = &latest.save_dir
+        && let Some(dir) = save_dir
     {
         match saves::backup(dir, &state.paths.save_backups(&game.id), BackupReason::AfterSession) {
             Ok(Some(b)) => {
@@ -639,18 +630,23 @@ fn follow(
                 crate::savedb::mirror_to_cloud(&app, &latest);
             }
             Ok(None) => {}
-            Err(e) => log::warn!("could not back up saves: {e}"),
+            Err(e) => {
+                log::warn!("could not back up saves: {e}");
+                backup_error = Some(e.to_string());
+            }
         }
     }
 
+    state.sessions().remove(&game.id);
     let _ = app.emit(
         SESSION_EVENT,
         SessionEvent::Exited {
             game_id: game.id.clone(),
             seconds: ended_at.saturating_sub(started_at),
             exit_code,
-            exit_hint: exit_hint(exit_code),
+            exit_hint: session_hint(exit_code),
             startup_error,
+            backup_error,
             stopped,
             game: updated.map(Box::new),
         },
@@ -811,6 +807,7 @@ mod tests {
             exit_code: Some(1),
             exit_hint: None,
             startup_error: Some("fixture".into()),
+            backup_error: Some("storage".into()),
             stopped: false,
             game: None,
         })
@@ -819,6 +816,7 @@ mod tests {
         assert_eq!(json["gameId"], "g");
         assert_eq!(json["exitCode"], 1);
         assert_eq!(json["startupError"], "fixture");
+        assert_eq!(json["backupError"], "storage");
     }
 
     #[test]

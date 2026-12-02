@@ -283,9 +283,10 @@ mod tests {
             console: CrimsonConsole::SeriesS,
             series_x_output: CrimsonSeriesXOutput::Dynamic1440,
             frame_generation: 1,
+            mfg_unlocker: false,
             frame_rate_limit: 30,
             borderless: true,
-            mouse_look: true,
+            legacy_mouse: (), tuning: None,
             mouse_invert_y: false,
         };
         library.update(&game.id, |stored| stored.crimson_launch_options = Some(options)).unwrap();

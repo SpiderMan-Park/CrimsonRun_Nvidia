@@ -12,6 +12,8 @@ default-run = "crimsonrun"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+crimson-profiles = { path = "../engine/crates/crimson-profiles" }
+crimson-controls = { path = "../engine/crates/crimson-controls" }
 crimsonrun-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

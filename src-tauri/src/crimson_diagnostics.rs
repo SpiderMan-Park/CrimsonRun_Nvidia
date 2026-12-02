@@ -43,6 +43,7 @@ pub struct StartupProgress {
     pub planned_mode: Option<Mode>,
     pub planned_options: Option<CrimsonLaunchOptions>,
     pub cached_shaders: Option<u64>,
+    pub skipped_shaders: Option<u64>,
     pub reused_shaders: bool,
     pub preparing_pipelines: bool,
     pub shader_fallback: bool,
@@ -52,9 +53,7 @@ pub struct StartupProgress {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SetupProgress {
-    KeyPrompts,
     Nvidia,
-    ShaderCache,
 }
 
 const FIRST_RENDERED_FRAME: &str = "Crimson: first rendered frame.";
@@ -68,6 +67,15 @@ fn engine_log<'a>(line: &'a str, message: &str) -> Option<&'a str> {
         .1.strip_prefix(message)
 }
 const STARTUP_LOG_LINES: usize = 256;
+
+#[test]
+fn preparation_counts_survive_truncated_logs() {
+    let mut p = StartupProgress::default();
+    p.observe("25693 shaders in the cache, 196 do not translate, 103 s");
+    for _ in 0..300 { p.observe("Pipeline progress"); }
+    assert_eq!(p.cached_shaders, Some(25693));
+    assert_eq!(p.skipped_shaders, Some(196));
+}
 
 impl StartupProgress {
     fn observe(&mut self, raw: &str) {
@@ -91,10 +99,13 @@ impl StartupProgress {
             self.stage = self.stage.max(Stage::Preparing);
         } else if line.starts_with("Shader preparation did not finish:") {
             self.shader_fallback = true;
-        } else if let Some((count, _)) = line.split_once(" shaders in the cache,")
+        } else if let Some((count, details)) = line.split_once(" shaders in the cache,")
             && let Ok(count) = count.parse::<u64>()
         {
             self.cached_shaders = Some(self.cached_shaders.map_or(count, |previous| previous.max(count)));
+            if let Some((n, _)) = details.split_once(" do not translate") {
+                self.skipped_shaders = n.trim().parse::<u64>().ok();
+            }
             self.stage = self.stage.max(Stage::Preparing);
         }
         if first_rendered_frame(line)
@@ -282,40 +293,49 @@ impl RunBook {
             .collect()
     }
 
-    pub fn last_good(&self, game_id: &str, machine: &str, smooth_available: bool) -> Option<LastGood> {
+    fn matching_preset(
+        run: &Run, game_id: &str, machine: &str, identity: &crate::crimson::QualityIdentity,
+    ) -> Option<crimson_profiles::Tier> {
+        use crimson_profiles::Tier;
+        if run.game_id != game_id || run.machine.as_deref() != Some(machine)
+            || run.quality_identity.as_ref() != Some(identity) { return None; }
+        [Tier::Low, Tier::Medium, Tier::High].into_iter().find(|&tier|
+            run.mode == Some(tier.into()) && run.options == Some(crate::crimson::configured(tier, run.options)))
+    }
+
+    pub(crate) fn last_preset(
+        &self, game_id: &str, machine: &str, identity: &crate::crimson::QualityIdentity,
+    ) -> Option<LastGood> {
         self.entries.iter().find_map(|run| {
-            let mode = run.mode?;
-            (run.game_id == game_id
-                && run.machine.as_deref() == Some(machine)
-                && clean_exit(run)
-                && run.stage == Stage::Rendering
-                && run.metrics.frames > 0
-                && mode != Mode::Custom
-                && (mode != Mode::Smooth || smooth_available
-                    || run.options.is_some_and(|options| options.frame_generation == 1)))
-                .then_some(LastGood {
-                    mode,
-                    at: run.ended_at.unwrap_or(run.at),
-                })
+            let tier = Self::matching_preset(run, game_id, machine, identity)?;
+            (clean_exit(run) && run.stage == Stage::Rendering && run.metrics.frames > 0)
+                .then_some(LastGood { mode: tier.into(), at: run.ended_at.unwrap_or(run.at) })
         })
     }
 
-    pub(crate) fn stable_quality(
+    pub(crate) fn preset_result(
         &self, game_id: &str, machine: &str, identity: &crate::crimson::QualityIdentity,
         options: CrimsonLaunchOptions,
-    ) -> bool {
-        self.entries.iter().find(|run| {
-            run.game_id == game_id
-                && run.machine.as_deref() == Some(machine)
-                && run.quality_identity.as_ref() == Some(identity)
-                && run.options == Some(options)
-                && (run.outcome == Outcome::Failed
-                    || (clean_exit(run) && run.stage == Stage::Rendering && run.metrics.seconds >= 60.0))
-        }).is_some_and(|run| {
-            clean_exit(run)
-                && run.metrics.render_fps.is_some_and(|fps| fps >= 29.5)
-                && run.metrics.p95_ms.is_some_and(|ms| ms <= 36)
-        })
+    ) -> Option<crimson_profiles::Reason> {
+        use crimson_profiles::Reason;
+        for run in &self.entries {
+            if run.options != Some(options)
+                || Self::matching_preset(run, game_id, machine, identity).is_none() { continue; }
+            if run.outcome == Outcome::Failed && run.stage >= Stage::Loading {
+                return Some(Reason::RecentFailure);
+            }
+            let m = &run.metrics;
+            if !(clean_exit(run) || run.outcome == Outcome::Stopped) || run.stage != Stage::Rendering
+                || !m.seconds.is_finite() || m.seconds < 60.0 || m.frames < 120 { continue; }
+            let (Some(fps), Some(ms)) = (m.render_fps, m.p95_ms) else { continue; };
+            if !fps.is_finite() || fps <= 0.0 || ms == 0 { continue; }
+            return if fps < 20.0 || ms > 80 {
+                Some(Reason::RecentSlow)
+            } else if fps >= 29.5 && ms <= 36 {
+                Some(Reason::Measured)
+            } else { None };
+        }
+        None
     }
 
     pub fn has_active(&self) -> bool {
@@ -489,12 +509,11 @@ impl RunBook {
 }
 
 pub fn log_path(game: &Game) -> Option<PathBuf> {
+    if let Some(home) = crimson::portable_env(game, "CRIMSON_HOME").filter(|v| !v.is_empty()) {
+        return Some(game.install_dir.join(home).join("last-run.log"));
+    }
     let local = crimson::portable_env(game, "LOCALAPPDATA").filter(|v| !v.is_empty())?;
-    let engine_dir = if crate::crimson_portable::uses_legacy_name(&game.executable) {
-        "victory-scarlett"
-    } else {
-        "crimson"
-    };
+    let engine_dir = "crimson";
     Some(game.install_dir.join(local).join(engine_dir).join("last-run.log"))
 }
 
@@ -735,15 +754,17 @@ impl Collector {
         let Ok(count @ 1..=12000) = count.parse::<usize>() else {
             return false;
         };
-        let Some((seconds, _)) = rest.split_once(" s: ") else {
+        let Some((seconds, _)) = rest.split_once(" s: ").or_else(|| rest.split_once(" s (")) else {
             return false;
         };
         let Ok(seconds) = seconds.parse::<f64>() else {
             return false;
         };
-        let Some((_, values)) = rest.split_once("; each: ") else {
-            return false;
-        };
+        let (values, divisor) = if let Some((_, values)) = rest.split_once("; each (0.1 ms): ") {
+            (values, 10)
+        } else if let Some((_, values)) = rest.split_once("; each: ") {
+            (values, 1)
+        } else { return false; };
         let values = values
             .split_whitespace()
             .map(str::parse::<usize>)
@@ -752,9 +773,16 @@ impl Collector {
         if !seconds.is_finite() || seconds <= 0.0 || values.len() != count {
             return false;
         }
+        // VIctory records tenths of milliseconds and can drop samples. Use
+        // exactly the elapsed time of the retained frames, even in a partial window.
+        let seconds = if divisor == 10 {
+            values.iter().map(|v| *v as f64).sum::<f64>() / 10000.0
+        } else { seconds };
+        if seconds <= 0.0 { return false; }
         self.frames += count as u64;
         self.seconds += seconds;
         for value in values {
+            let value = value.div_ceil(divisor);
             self.ms_bins[value.min(MAX_FRAME_BIN)] += 1;
             self.long += u64::from(value > FRAMES_OVER_MS);
             self.longest = self.longest.max(value);
@@ -927,46 +955,62 @@ mod tests {
     }
 
     #[test]
+    fn fusion_timing_excludes_menu_and_preserves_tenths() {
+        let mut c = Collector::new(PathBuf::new(), false);
+        let line = "INFO victory_gpu::framelog: frame times: 3 frames in 0.1 s (1 not kept): shortest 30.3 ms; each (0.1 ms): 303 333 364";
+        c.consume("INFO victory_gpu::host: 30 fps, 33 ms/frame, 8 draws/frame");
+        c.consume(line);
+        assert_eq!(c.metrics().frames, 0);
+        c.consume("INFO victory_gpu::host: 30 fps, 33 ms/frame, 1200 draws/frame");
+        c.consume(line);
+        assert_eq!(c.metrics().frames, 3);
+        assert_eq!(c.metrics().render_fps, Some(30.0));
+        assert_eq!(c.metrics().p95_ms, Some(37));
+    }
+
+    fn fixture_identity() -> crate::crimson::QualityIdentity {
+        crate::crimson::QualityIdentity {
+            engine: "fixture".into(), device_id: [1, 2, 3, 4], driver: 1, output: [2560, 1440],
+        }
+    }
+
+    #[test]
     fn quality_recommendation_uses_the_latest_matching_measured_run() {
-        use crimsonrun_core::model::{CrimsonConsole, CrimsonSeriesXOutput};
+        use crimson_profiles::{Tier, Reason};
         let dir = tempfile::tempdir().unwrap();
         let mut history = RunBook::load(dir.path().to_path_buf());
-        let options = CrimsonLaunchOptions {
-            console: CrimsonConsole::SeriesX,
-            series_x_output: CrimsonSeriesXOutput::Dynamic1440,
-            frame_generation: 1,
-            frame_rate_limit: 0,
-            borderless: false,
-            mouse_look: true,
-            mouse_invert_y: false,
-        };
-        let identity = crate::crimson::QualityIdentity {
-            engine: "fixture engine".into(), device_id: [1, 2, 3, 4], driver: 1, output: [2560, 1440],
-        };
-        let id = history.begin("title", Some(Mode::Native));
-        history.planned(&id, Mode::Native, Some(options), None, "machine".into(), Some(identity.clone()));
+        let options = crate::crimson::tier_options(Tier::High);
+        let identity = fixture_identity();
+        let id = history.begin("title", Some(Mode::High));
+        history.planned(&id, Mode::High, Some(options), None, "machine".into(), Some(identity.clone()));
         let run = history.find(&id).unwrap();
         run.stage = Stage::Rendering;
         run.outcome = Outcome::Stopped;
         run.exit_code = Some(0);
         run.metrics.seconds = 90.0;
+        run.metrics.frames = 2700;
         run.metrics.render_fps = Some(30.0);
         run.metrics.p95_ms = Some(33);
-
-        assert!(history.stable_quality("title", "machine", &identity, options));
+        let result = |h: &RunBook| h.preset_result("title", "machine", &identity, options);
+        assert_eq!(result(&history), Some(Reason::Measured));
         let mut upgraded = identity.clone();
         upgraded.driver += 1;
-        assert!(!history.stable_quality("title", "machine", &upgraded, options));
+        assert_eq!(history.preset_result("title", "machine", &upgraded, options), None);
         upgraded = identity.clone();
         upgraded.engine = "another engine".into();
-        assert!(!history.stable_quality("title", "machine", &upgraded, options));
-        assert!(!history.stable_quality("title", "other", &identity, options));
-        assert!(!history.stable_quality("title", "machine", &identity, CrimsonLaunchOptions { borderless: true, ..options }));
-
-        let id = history.begin("title", Some(Mode::Native));
-        history.planned(&id, Mode::Native, Some(options), None, "machine".into(), Some(identity.clone()));
+        assert_eq!(history.preset_result("title", "machine", &upgraded, options), None);
+        assert_eq!(history.preset_result("title", "other", &identity, options), None);
+        assert_eq!(history.preset_result("title", "machine", &identity, CrimsonLaunchOptions { borderless: true, ..options }), None);
+        history.find(&id).unwrap().metrics.p95_ms = Some(93);
+        assert_eq!(result(&history), Some(Reason::RecentSlow));
+        history.find(&id).unwrap().mode = Some(Mode::Custom);
+        assert_eq!(result(&history), None);
+        let id = history.begin("title", Some(Mode::High));
+        history.planned(&id, Mode::High, Some(options), None, "machine".into(), Some(identity.clone()));
         history.finish(&id, Outcome::Failed, Some(1), None, None);
-        assert!(!history.stable_quality("title", "machine", &identity, options));
+        assert_eq!(result(&history), None);
+        history.find(&id).unwrap().stage = Stage::Loading;
+        assert_eq!(result(&history), Some(Reason::RecentFailure));
     }
 
     #[test]
@@ -987,19 +1031,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut history = RunBook::load(dir.path().to_path_buf());
         let good = history.begin("test", None);
-        history.planned(&good, Mode::Smooth, None, Some("GPU".into()), "machine".into(), None);
+        let identity = fixture_identity();
+        let opts = crate::crimson::tier_options(crimson_profiles::Tier::Low);
+        history.planned(&good, Mode::Low, Some(opts), Some("GPU".into()), "machine".into(), Some(identity.clone()));
         let source = dir.path().join("last-run.log");
         fs::write(&source, format!("{SCENE}{FRAMES}")).unwrap();
         let mut sample = Collector::new(source, false);
         sample.poll();
         history.progress(&good, Stage::Rendering, Some(&sample));
         history.finish(&good, Outcome::Completed, Some(0), None, Some(&sample));
-        let bad = history.begin("test", Some(Mode::Native));
-        history.planned(&bad, Mode::Native, None, None, "machine".into(), None);
+        let bad = history.begin("test", Some(Mode::High));
+        history.planned(&bad, Mode::High, None, None, "machine".into(), None);
         history.finish(&bad, Outcome::Failed, Some(1), Some("example failure".into()), None);
-        assert!(history.last_good("test", "other", true).is_none());
-        assert!(history.last_good("test", "machine", false).is_none());
-        assert_eq!(history.last_good("test", "machine", true).unwrap().mode, Mode::Smooth);
+        assert!(history.last_preset("test", "other", &identity).is_none());
+        assert!(history.last_preset("other", "machine", &identity).is_none());
+        assert_eq!(history.last_preset("test", "machine", &identity).unwrap().mode, Mode::Low);
         assert_eq!(RunBook::load(dir.path().to_path_buf()).recent("test").len(), 2);
     }
 }

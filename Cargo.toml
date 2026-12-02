@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["engine"]
 resolver = "3"
 members = ["crates/crimsonrun-core", "src-tauri"]
 

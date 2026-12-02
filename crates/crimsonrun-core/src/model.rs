@@ -84,6 +84,7 @@ pub enum CrimsonConsole {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum CrimsonSeriesXOutput {
+    Performance1080,
     Dynamic1440,
     Original,
 }
@@ -95,11 +96,48 @@ pub struct CrimsonLaunchOptions {
     pub series_x_output: CrimsonSeriesXOutput,
     /// Displayed frames per original frame. One means frame generation is off.
     pub frame_generation: u8,
+    #[serde(default)]
+    pub mfg_unlocker: bool,
     /// Maximum original frames per second. Zero means unlimited.
     pub frame_rate_limit: u8,
     pub borderless: bool,
-    pub mouse_look: bool,
+    // Read the previous library schema, including false, without exposing a toggle.
+    #[serde(default, rename = "mouseLook", skip_serializing, deserialize_with = "discard_mouse_flag")]
+    pub legacy_mouse: (),
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tuning: Option<ClientTuning>,
     pub mouse_invert_y: bool,
+}
+
+fn discard_mouse_flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
+    bool::deserialize(d).map(|_| ())
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ClientTuning {
+    pub hud: u8,
+    pub sharpen: u8,
+    pub shadow_lift: u8,
+    pub vehicle_center: bool,
+    pub map_speed: u8,
+    pub mouse_speed: u16,
+    pub auto_limit: bool,
+}
+
+impl Default for ClientTuning {
+    fn default() -> Self {
+        Self {
+            hud: 1, sharpen: 0, shadow_lift: 0, vehicle_center: false,
+            map_speed: 50, mouse_speed: 100, auto_limit: true,
+        }
+    }
+}
+
+impl CrimsonLaunchOptions {
+    pub fn without_frame_generation(self) -> Self {
+        Self { frame_generation: 1, mfg_unlocker: false, ..self }
+    }
 }
 
 /// How many past sessions a game keeps.

@@ -13,6 +13,7 @@ import type {
   CrimsonMode,
   CrimsonStatus,
   CrimsonKeymap,
+  CrimsonControlEdit,
   CrimsonRun,
   CrimsonCacheStatus,
   TaskProgress,
@@ -36,10 +37,13 @@ export const api = {
   saveCrimsonLaunchOptions: (id: string, options: CrimsonLaunchOptions) =>
     invoke<Game>("crimson_save_launch_options", { id, options }),
   crimsonControls: (id: string | null) => invoke<CrimsonKeymap>("crimson_controls", { id }),
+  saveCrimsonControls: (id: string, edit: CrimsonControlEdit) =>
+    invoke<CrimsonKeymap>("crimson_save_controls", { id, edit }),
   crimsonRuns: (id: string) => invoke<CrimsonRun[]>("crimson_runs", { id }),
-  crimsonCache: (id: string, action?: "start" | "pause", mode?: CrimsonMode) =>
+  crimsonCache: (id: string, action?: "start" | "startAll" | "pause", mode?: CrimsonMode) =>
     invoke<CrimsonCacheStatus>("crimson_cache", { id, action, mode }),
   openCrimsonLog: (id: string, runId: string) => invoke<void>("open_crimson_log", { id, runId }),
+  crimsonStorySlots: (id: string) => invoke<number>("crimson_story_slots", { id }),
   findCrimsonSaves: (id: string) => invoke<Game>("find_crimson_saves", { id }),
   inspectFolder: (path: string) => invoke<FolderInspection>("inspect_folder", { path }),
   addGame: (
