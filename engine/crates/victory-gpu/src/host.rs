@@ -2641,8 +2641,6 @@ pub(crate) struct HostList {
     /// depends on ([`HostList::changed_something`]); no two lists have the
     /// same.
     epoch: std::sync::atomic::AtomicU64,
-    /// Recording in which a draw depended on a heap pass recorded by another list.
-    skipped_heap_epoch: std::sync::atomic::AtomicU64,
     /// The title calls that may record into the list ([`HostList::title_call`]).
     title_calls: std::sync::atomic::AtomicU64,
     /// When the title last submitted the list, as `crate::heap_twin` counts
@@ -5043,10 +5041,6 @@ enum Step {
 #[derive(Default)]
 struct Deferred {
     framegen_camera: crate::streamline::fsr::camera::Recording,
-    /// Texture passes opened when the list closed (`crate::texture::hoist`):
-    /// its submission waits for those. `None`: not closed through
-    /// [`HostList::close`], all are waited for.
-    upload_mark: Option<u64>,
     /// Destination, source, bytes.
     copies: Vec<Step>,
     uploads: Vec<ID3D12Resource>,
@@ -5204,7 +5198,6 @@ impl Deferred {
         self.texture_backs.clear();
         self.budget_zeroed = false;
         self.indirect_readable = 0;
-        self.upload_mark = None;
         self.framegen_camera = Default::default();
         // The list's submissions finished: its frame generation snapshots
         // go back to their pool (`crate::streamline::fg_snapshot` reuses
@@ -8763,7 +8756,6 @@ impl Host {
                 batch_args: Mutex::default(),
                 coming: Mutex::default(),
                 epoch: std::sync::atomic::AtomicU64::new(next_epoch()),
-                skipped_heap_epoch: std::sync::atomic::AtomicU64::new(0),
                 title_calls: std::sync::atomic::AtomicU64::new(0),
                 twin_seq: std::sync::atomic::AtomicU64::new(0),
                 indirect_run: Mutex::default(),
@@ -11222,7 +11214,7 @@ impl Host {
         if let Some(first) = runs.first()
             && heap_order::on()
         {
-            heap_order::take_into(first, runs.iter().any(|r| r.skipped_heap_epoch.load(Ordering::Acquire) == r.epoch()));
+            heap_order::take_into(first);
         }
         next("submit: upscaling bookkeeping");
         // Upscalings these lists recorded, in submission order: the next
@@ -11532,17 +11524,8 @@ impl Host {
         // title list, ahead of that list's own (`crate::texture::hoist`).
         // (Our list of steps done on the card, if any, samples no title
         // texture.)
+        let mut hoisted = if crate::texture::hoist::on() { crate::texture::hoist::take() } else { Vec::new() };
         let first_title_run = usize::from(own.is_some());
-        let mut hoisted = if crate::texture::hoist::on() {
-            let before = runs[first_title_run.min(runs.len())..]
-                .iter()
-                .map(|r| r.deferred().upload_mark.unwrap_or(u64::MAX))
-                .max()
-                .unwrap_or(0);
-            crate::texture::hoist::take(before)
-        } else {
-            Vec::new()
-        };
         for (run_idx, list) in runs.iter().enumerate() {
             let mut claimed = Vec::new();
             if run_idx == first_title_run && !hoisted.is_empty() {
@@ -12502,10 +12485,6 @@ impl HostList {
         self.card_budget_out();
         if !coming_at_submit() {
             self.take_coming();
-        }
-        // (Its reads of slots by index are all recorded by now.)
-        if crate::texture::hoist::on() {
-            self.deferred().upload_mark = Some(crate::texture::hoist::opened());
         }
         crate::cardmeter::end_pipeline(
             &self.list,
@@ -14495,15 +14474,6 @@ impl HostList {
     /// about `key` (a texture to bring up to date).
     pub(crate) fn first_use(&self, key: usize) -> bool {
         self.deferred().textures.insert(key)
-    }
-
-    /// The list read the heap's buffers by index without doing the frame's
-    /// heap buffer pass itself (`heap_order`).
-    pub(crate) fn skipped_heap_pass(&self) {
-        let epoch = self.epoch();
-        if self.skipped_heap_epoch.load(Ordering::Relaxed) != epoch {
-            self.skipped_heap_epoch.store(epoch, Ordering::Release);
-        }
     }
 
     /// Whether `key` was asked about ([`HostList::first_use`]) since the

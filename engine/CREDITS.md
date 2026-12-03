@@ -6,7 +6,7 @@ the README's Credits section. Thank you.
 
 The graphics-heap twin, the 256-byte constant buffers and the conditional flag stores come from a contributor's performance fork (the "scarlett" branch, 2026-12-02).
 
-CrimsonRun also incorporates graphics submission and residency fixes by trustno1-coder, command-list binding and staging policies by Androtim, FidelityFX size handling by MoonEyes, and shader reuse during offline pipeline warming by zeex64. The ported revisions are listed in [UPSTREAM.json](UPSTREAM.json).
+CrimsonRun also incorporates pipeline warmup and residency fixes by trustno1-coder, the texture staging policy by Androtim, FidelityFX size handling by MoonEyes, and shader reuse during offline pipeline warming by zeex64. The ported revisions are listed in [UPSTREAM.json](UPSTREAM.json).
 
 The name Darner was suggested by [u/Virtual_Spare_3037](https://www.reddit.com/user/Virtual_Spare_3037/).
 

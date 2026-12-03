@@ -738,9 +738,9 @@ pub(crate) struct State {
     recording: u64,
     /// See [`State::rebinds`].
     rebinds: [u64; 2],
-    /// D3D12 graphics and compute root signatures have independent argument state.
-    root_args: [crate::root_args::RootArgs; 2],
-    host_inputs: crate::root_args::InputBindings,
+    /// `VICTORY_ROOT_ARG_SKIP`: the graphics root arguments the host list
+    /// holds since its root signature was last set ([`crate::root_args`]).
+    root_args: crate::root_args::RootArgs,
     /// Calls to `SetGraphicsRootSignature` / `SetComputeRootSignature` on the host list (tests).
     #[cfg(test)]
     pub(crate) root_binds: [u64; 2],
@@ -2102,7 +2102,6 @@ fn heap_buffer_pass(heap: &crate::descriptor::Heap, host: &crate::descriptor::ho
 
 impl State {
     pub(crate) fn reset(&mut self, pipeline: This) {
-        self.forget_host_bindings();
         for (heap, id, first, n) in self.dynamic.drain(..) {
             crate::descriptor::release_dynamic(heap, id, first, n, true);
         }
@@ -2153,7 +2152,6 @@ impl State {
     /// resources and descriptor-table allocations needed by previously
     /// recorded commands.
     pub(crate) fn clear_state(&mut self, pipeline: This) {
-        self.forget_host_bindings();
         self.pipeline = pipeline as usize;
         self.sample_mask = None;
         self.heaps = [0; 2];
@@ -2187,29 +2185,9 @@ impl State {
         self.host_heaps_set = false;
     }
 
-    fn forget_host_bindings(&mut self) {
-        for args in &mut self.root_args {
-            args.clear();
-        }
-        self.host_inputs.clear();
-    }
-
-    fn sync_recording(&mut self, list: &HostList) {
-        let recording = (std::ptr::from_ref(list) as usize, list.epoch());
-        if self.host_list != recording {
-            self.host_list = recording;
-            self.host_pipeline = 0;
-            self.host_roots = [0; 2];
-            self.host_heaps = [0; 2];
-            self.host_heaps_set = false;
-            self.forget_host_bindings();
-        }
-    }
-
     /// The title's topology; console-only ones become host lists (see
     /// [`crate::primitive`]).
     pub(crate) fn set_topology(&mut self, list: &HostList, topology: u32) {
-        self.sync_recording(list);
         self.topology = topology;
         self.topology_set = true;
         let host = match topology {
@@ -2220,10 +2198,11 @@ impl State {
             }
             t => t,
         };
-        if !crate::root_args::on() || self.host_inputs.topology.replace(host as i32) != Some(host as i32) {
-            // SAFETY: an open list.
-            unsafe { list.list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY(host as i32)) };
-        }
+        // SAFETY: an open list.
+        unsafe {
+            list.list
+                .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY(host as i32))
+        };
     }
 
     /// `OMSetSampleMaskX(mask)`: the mask later draws are made under
@@ -2252,7 +2231,6 @@ impl State {
         self.host_rests = rests;
         self.host_pipeline = 0;
         self.host_roots[0] = 0;
-        self.host_inputs.clear();
         if crate::mesh_rest::mode() == crate::mesh_rest::Mode::Draw && self.topology_set {
             self.set_topology(list, self.topology);
         }
@@ -2524,7 +2502,7 @@ impl State {
         self.last_depth_state = 0;
         self.host_pipeline = 0;
         self.host_roots = [0; 2];
-        self.forget_host_bindings();
+        self.root_args.clear();
         self.host_heaps = [0; 2];
         self.host_heaps_set = false;
         if self.topology_set {
@@ -2807,7 +2785,14 @@ impl State {
         // this, a pipeline whose root signature the previous recording bound
         // skipped `Set*RootSignature` on the new recording, whose draws the
         // driver refused at `Close` (0x80070057).
-        self.sync_recording(list);
+        let list_now = (std::ptr::from_ref(list) as usize, list.epoch());
+        if self.host_list != list_now {
+            self.host_list = list_now;
+            self.host_pipeline = 0;
+            self.host_roots = [0; 2];
+            self.host_heaps = [0; 2];
+            self.host_heaps_set = false;
+        }
         if p.compute || p.mesh != mesh {
             once!(mesh, "a draw or mesh dispatch with another kind of pipeline");
             return false;
@@ -2855,10 +2840,11 @@ impl State {
                 StrideInBytes: v.stride,
             };
         }
-        let changed = if crate::root_args::on() { self.host_inputs.vertices(&views[..count]) } else { 0..count };
-        if !changed.is_empty() {
-            // SAFETY: the changed slots name live buffers refreshed above.
-            unsafe { l.IASetVertexBuffers(changed.start as u32, Some(&views[changed])) };
+        // SAFETY: an open list; the views name live host buffers.
+        unsafe {
+            if count > 0 {
+                l.IASetVertexBuffers(0, Some(&views[..count]));
+            }
         }
         if indexed {
             let v = self.index;
@@ -2871,10 +2857,8 @@ impl State {
                 SizeInBytes: v.size.min(u32::try_from(shadow.left(v.address)).unwrap_or(u32::MAX)),
                 Format: DXGI_FORMAT(v.format as i32),
             };
-            if !crate::root_args::on() || self.host_inputs.index.replace(view) != Some(view) {
-                // SAFETY: an open list; the view names a live host buffer.
-                unsafe { l.IASetIndexBuffer(Some(&view)) };
-            }
+            // SAFETY: an open list; the view names a live host buffer.
+            unsafe { l.IASetIndexBuffer(Some(&view)) };
         }
         const RENDER_TARGET: u32 = 0x4;
         if !self.targets_synced {
@@ -2952,7 +2936,6 @@ impl State {
             0
         };
         TESTED_DEPTH.set((tested, false));
-        self.sync_recording(list);
         if !compute && crate::root_args::on() {
             crate::root_args::report();
         }
@@ -3036,9 +3019,10 @@ impl State {
                     l.SetComputeRootSignature(&p.root);
                 } else {
                     l.SetGraphicsRootSignature(&p.root);
+                    // Every root argument is undefined now.
+                    self.root_args.clear();
                 }
             }
-            self.root_args[usize::from(compute)].clear();
             self.host_roots[usize::from(compute)] = root;
         }
         // By host object: a title pipeline released and another made at its
@@ -3150,14 +3134,15 @@ impl State {
                     self.user.clear();
                     self.user.extend_from_slice(values);
                 }
-                if !crate::root_args::measure_bindings() || self.root_args[usize::from(compute)].constants(param, values) {
-                    // SAFETY: an open list; `values` covers the parameter.
-                    unsafe {
-                        if compute {
-                            l.SetComputeRoot32BitConstants(param, dwords, values.as_ptr().cast(), 0);
-                        } else {
-                            l.SetGraphicsRoot32BitConstants(param, dwords, values.as_ptr().cast(), 0);
-                        }
+                // (`VICTORY_ROOT_ARG_SKIP=1`: not when the list holds these
+                // very dwords there already.)
+                let skip = !compute && crate::root_args::on() && !self.root_args.constants(param, values);
+                // SAFETY: an open list; `values` covers the parameter.
+                unsafe {
+                    if compute {
+                        l.SetComputeRoot32BitConstants(param, dwords, values.as_ptr().cast(), 0);
+                    } else if !skip {
+                        l.SetGraphicsRoot32BitConstants(param, dwords, values.as_ptr().cast(), 0);
                     }
                 }
             }
@@ -3273,8 +3258,11 @@ impl State {
                 }
                 if slot == victory_shader::emit::SLOT_MEET {
                     if let Some(gpu) = crate::host::bind_defrag_counter(&list.list) {
-                        if compute {
-                            self.root_arg(l, true, param, crate::root_args::Kind::Uav, gpu);
+                        // SAFETY: an open list; the buffer lives for the process.
+                        unsafe {
+                            if compute {
+                                l.SetComputeRootUnorderedAccessView(param, gpu);
+                            }
                         }
                     }
                     continue;
@@ -3313,10 +3301,13 @@ impl State {
         true
     }
 
-    /// Set a root view or a one-view table if this recording needs a new binding.
+    /// Sets a root view (or one-view table, `value` its descriptor handle)
+    /// at `param`: compute's always, graphics' unless the host list holds
+    /// that very one there already (`VICTORY_ROOT_ARG_SKIP=1`,
+    /// [`crate::root_args`]).
     fn root_arg(&mut self, l: &ID3D12GraphicsCommandList, compute: bool, param: u32, kind: crate::root_args::Kind, value: u64) {
         use crate::root_args::Kind;
-        if crate::root_args::on() && !self.root_args[usize::from(compute)].view(param, kind, value) {
+        if !compute && crate::root_args::on() && !self.root_args.view(param, kind, value) {
             return;
         }
         let table = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: value };
@@ -3623,19 +3614,8 @@ impl State {
         // (`VICTORY_THIN_HEAP_ORDER`: opened before the frame's pass is
         // marked done, held until what it finds is queued for the next
         // submission, `crate::host::heap_order`.)
-        let order_pass = crate::host::heap_order::on();
-        if host.buffer_frame.load(Ordering::Acquire) == frame {
-            if order_pass {
-                list.skipped_heap_pass();
-            }
-            return Some(gpu);
-        }
-        let ordered = order_pass.then(crate::host::heap_order::open);
-        if host.buffer_frame.swap(frame, Ordering::AcqRel) == frame {
-            // (Its submission waits for the pass, `heap_order::take_into`.)
-            if ordered.is_some() {
-                list.skipped_heap_pass();
-            }
+        let ordered = crate::host::heap_order::on().then(crate::host::heap_order::open);
+        if host.buffer_frame.swap(frame, Ordering::Relaxed) == frame {
             return Some(gpu);
         }
         let started = std::time::Instant::now();
@@ -5428,9 +5408,7 @@ impl State {
             if !crate::pipeline::is_builder(self.pipeline as This) {
                 once!(pipeline = p.name, "a dispatch counted in threads that is not the structure builder's");
             }
-            if let Some((param, word)) = compute_word(p, victory_shader::emit::USER_DISPATCH_THREADS_X)
-                && (!crate::root_args::measure_bindings() || self.root_args[1].constant_word(param, word as usize, threads[0]))
-            {
+            if let Some((param, word)) = compute_word(p, victory_shader::emit::USER_DISPATCH_THREADS_X) {
                 // SAFETY: an open list; the root signature has the word.
                 unsafe { list.list.SetComputeRoot32BitConstant(param, threads[0], word) };
             }
@@ -6982,7 +6960,7 @@ impl State {
 
     /// Binds vertex buffers holding the rectangles of vertices `first..first
     /// + count` as triangles, made when the list is submitted.
-    fn rectangles(&mut self, list: &HostList, count: u32, first: u32) -> bool {
+    fn rectangles(&self, list: &HostList, count: u32, first: u32) -> bool {
         let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
             return false;
         };
@@ -7033,7 +7011,6 @@ impl State {
             };
             // SAFETY: an open list; the view names live scratch memory.
             unsafe { list.list.IASetVertexBuffers(slot, Some(&[view])) };
-            self.host_inputs.forget_vertex(slot as usize);
         }
         true
     }
@@ -7308,9 +7285,9 @@ impl State {
         // (`VICTORY_ROOT_ARG_SKIP`: the passes of ours an indirect execution
         // records around it are not followed argument by argument, so what
         // the host list held before it and after it is not known.)
-        self.forget_host_bindings();
+        self.root_args.clear();
         let ran = self.execute_indirect_inner(list, signature, arguments, count);
-        self.forget_host_bindings();
+        self.root_args.clear();
         ran
     }
 

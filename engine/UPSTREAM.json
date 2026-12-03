@@ -152,18 +152,6 @@
         "change": "Keep NVIDIA's startup virtual reservations outside the guest address window during the DLSS device handover, preventing large title allocations from failing (#238, #291)."
       },
       {
-        "revision": "12285298f7b79ecc8cf4e0aade4d933627b6855d",
-        "source": "https://git.gtahub.st/TrustNo1/Darner/commit/12285298f7b79ecc8cf4e0aade4d933627b6855d",
-        "author": "trustno1-coder",
-        "change": "Wait for the heap refresh only when a recorded list depended on one. Crimson tracks this with its recording epoch."
-      },
-      {
-        "revision": "3c8469ce6479fc107653cb82f7f9616cd73ac8fa",
-        "source": "https://git.gtahub.st/TrustNo1/Darner/commit/3c8469ce6479fc107653cb82f7f9616cd73ac8fa",
-        "author": "trustno1-coder",
-        "change": "Bound texture submission waits to passes already opened at command-list close."
-      },
-      {
         "revision": "ee0136e9449dd70fd4052861a1583cb9ff099d52",
         "source": "https://git.gtahub.st/TrustNo1/Darner/commit/ee0136e9449dd70fd4052861a1583cb9ff099d52",
         "author": "trustno1-coder",
@@ -212,12 +200,6 @@
         "source": "https://git.gtahub.st/github/Androtim--MiniVI/commit/d18d629106df1665740180571e7b8146d6787efc",
         "author": "Androtim",
         "change": "Recycle detached thin lists and cap idle host lists"
-      },
-      {
-        "revision": "0c7679d652be4771b3664487937645c843489b28",
-        "source": "https://git.gtahub.st/github/Androtim--MiniVI/commit/0c7679d652be4771b3664487937645c843489b28",
-        "author": "Androtim",
-        "change": "Skip repeated graphics and compute root views and input-assembler bindings. Send constant blocks directly by default; GPU command-recording tests found no gain from comparing them. Invalidate tracking on recording and indirect or external state changes."
       },
       {
         "revision": "21fcafdc00cfed4563ca08f2d4af9aeee8d166a1",
