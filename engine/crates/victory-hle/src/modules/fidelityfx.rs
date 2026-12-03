@@ -217,7 +217,9 @@ const SHIPPING_MAX_RENDER: [u32; 2] = [1280, 720];
 /// The sizes the title's shipping FSR4 accepts for a context, if `render` and
 /// `output` are not those: (render, output).
 fn shipping_sizes(render: [u32; 2], output: [u32; 2]) -> Option<([u32; 2], [u32; 2])> {
-    ((render, output) != (SHIPPING_MAX_RENDER, SHIPPING_MAX_OUTPUT)).then_some((SHIPPING_MAX_RENDER, SHIPPING_MAX_OUTPUT))
+    let valid = |size: [u32; 2]| size.into_iter().all(|n| (1..=16384).contains(&n));
+    let supported = output == SHIPPING_MAX_OUTPUT && (render == SHIPPING_MAX_RENDER || render == SHIPPING_MAX_OUTPUT);
+    (valid(render) && valid(output) && !supported).then_some((SHIPPING_MAX_RENDER, SHIPPING_MAX_OUTPUT))
 }
 
 /// The description of type `kind` in the chain from `desc` (the API lets
@@ -542,6 +544,12 @@ mod tests {
         assert_eq!(shipping_sizes([2560, 1440], [2560, 1440]), shipping);
         assert_eq!(shipping_sizes([1280, 720], [2560, 1440]), shipping);
         assert_eq!(shipping_sizes([1280, 720], [1920, 1080]), None);
+        assert_eq!(shipping_sizes([1920, 1080], [1920, 1080]), None);
+        assert_eq!(shipping_sizes([1600, 900], [1920, 1080]), shipping);
+        assert_eq!(shipping_sizes([960, 540], [1920, 1080]), shipping);
+        assert_eq!(shipping_sizes([1152, 648], [1920, 1080]), shipping);
+        assert_eq!(shipping_sizes([0, 720], [1920, 1080]), None);
+        assert_eq!(shipping_sizes([1280, 720], [32768, 1080]), None);
     }
 
     struct Fixed;

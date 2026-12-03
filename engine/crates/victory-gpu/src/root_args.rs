@@ -1,40 +1,58 @@
-//! `VICTORY_ROOT_ARG_SKIP=1`: a draw's graphics root arguments that the host
-//! list already holds are not set again. Off by default.
-//!
-//! Every draw and mesh dispatch of the title sets all of its pipeline's root
-//! arguments on the host list ([`crate::draw::State::bind`]): the user-data
-//! constants (up to 64 dwords) and each root view, whether or not they
-//! changed since the draw before (a G-buffer pass: some 2,250 draws of one
-//! pixel program a frame, in runs of a few dozen per pipeline). D3D12 keeps
-//! root arguments across draws and across `SetPipelineState`; only
-//! `SetGraphicsRootSignature` (and a new recording) leaves them undefined. So
-//! an argument set again to the value it holds changes nothing the card
-//! does, and leaving the call out is exact.
-//!
-//! What the host list holds is tracked per [`crate::draw::State`], keyed by
-//! root parameter, and forgotten ([`RootArgs::clear`]) wherever that state's
-//! own tracking of the root signature is: at every `SetGraphicsRootSignature`
-//! it records (which follows every new recording, heap change, mesh rest and
-//! `State::replay` after a pass of ours), and around indirect executions.
-//! Every graphics root argument `bind` sets goes through here, so a
-//! parameter one program uses for a root view of ours and another for the
-//! title's is still known by the value set last. Compute arguments are not
-//! filtered (the layer's own compute passes share those lists).
-//!
-//! A line every 600 frames counts the calls asked for and left out.
+//! Skip duplicate D3D12 root and input-assembler bindings in a command list.
+//! Graphics and compute root signatures have separate state. Resetting a
+//! command list or emitting commands outside the tracked path invalidates it.
+//! `VICTORY_ROOT_ARG_SKIP=0` disables this optimization; `=1` records counts.
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// Whether the switch is on (read once).
 pub(crate) fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = crate::switch::on("VICTORY_ROOT_ARG_SKIP");
-        if on {
-            tracing::info!("VICTORY_ROOT_ARG_SKIP=1: graphics root arguments the host list already holds are not set again");
+    *ON.get_or_init(|| std::env::var_os("VICTORY_ROOT_ARG_SKIP").is_none_or(|v| v != "0"))
+}
+
+fn measuring() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_ROOT_ARG_SKIP").is_some_and(|v| v == "1"))
+}
+
+use windows::Win32::Graphics::Direct3D12::{D3D12_INDEX_BUFFER_VIEW, D3D12_VERTEX_BUFFER_VIEW};
+
+/// Bindings already emitted to the input assembler of this recording.
+#[derive(Default)]
+pub(crate) struct InputBindings {
+    pub(crate) topology: Option<i32>,
+    pub(crate) index: Option<D3D12_INDEX_BUFFER_VIEW>,
+    vertices: [D3D12_VERTEX_BUFFER_VIEW; 32],
+    valid_vertices: u32,
+}
+
+impl InputBindings {
+    pub(crate) fn clear(&mut self) {
+        self.topology = None;
+        self.index = None;
+        self.valid_vertices = 0;
+    }
+
+    /// Only the range from the first changed slot through the last needs rebinding.
+    pub(crate) fn vertices(&mut self, views: &[D3D12_VERTEX_BUFFER_VIEW]) -> std::ops::Range<usize> {
+        let mut first = views.len();
+        let mut end = 0;
+        for (i, view) in views.iter().enumerate() {
+            let bit = 1u32 << i;
+            if self.valid_vertices & bit == 0 || self.vertices[i] != *view {
+                self.vertices[i] = *view;
+                self.valid_vertices |= bit;
+                first = first.min(i);
+                end = i + 1;
+            }
         }
-        on
-    })
+        first.min(end)..end
+    }
+
+    pub(crate) fn forget_vertex(&mut self, slot: usize) {
+        self.valid_vertices &= !(1u32 << slot);
+    }
 }
 
 /// The kind of a root argument (a parameter's type is fixed by its root
@@ -47,64 +65,64 @@ pub(crate) enum Kind {
     Table,
 }
 
-/// What one host list holds of the graphics root arguments set through
+/// What one host list holds of the root arguments set through
 /// here since its root signature was last set.
 #[derive(Default)]
 pub(crate) struct RootArgs {
-    /// Root constants by parameter: the dwords set from offset 0.
-    constants: Vec<(u32, Vec<u32>)>,
-    /// Root views and one-view tables by parameter: kind and GPU address
-    /// (or descriptor handle).
-    views: Vec<(u32, Kind, u64)>,
+    constants: Vec<Vec<u32>>,
+    views: Vec<Option<(Kind, u64)>>,
+    // D3D12 root signatures have at most 64 parameters. Invalidate by bitmask
+    // so indirect calls and signature changes keep the scratch allocations.
+    valid_constants: u64,
+    valid_views: u64,
 }
 
 impl RootArgs {
-    /// Nothing is known any more (a root signature was set, or something
-    /// else may have set arguments).
     pub(crate) fn clear(&mut self) {
-        self.constants.clear();
-        self.views.clear();
+        self.valid_constants = 0;
+        self.valid_views = 0;
     }
 
-    /// Whether `values` must be set at `param` (from offset 0); noted as
-    /// held if so.
     pub(crate) fn constants(&mut self, param: u32, values: &[u32]) -> bool {
         count(CONSTANTS_ASKED);
-        match self.constants.iter_mut().find(|(p, _)| *p == param) {
-            Some((_, held)) if held.as_slice() == values => {
-                count(CONSTANTS_LEFT_OUT);
-                false
-            }
-            Some((_, held)) => {
-                held.clear();
-                held.extend_from_slice(values);
-                true
-            }
-            None => {
-                self.constants.push((param, values.to_vec()));
-                true
-            }
+        let Some(bit) = 1u64.checked_shl(param) else { return true };
+        let i = param as usize;
+        if self.valid_constants & bit != 0 && self.constants[i].as_slice() == values {
+            count(CONSTANTS_LEFT_OUT);
+            return false;
         }
+        if self.constants.len() <= i {
+            self.constants.resize_with(i + 1, Vec::new);
+        }
+        self.constants[i].clear();
+        self.constants[i].extend_from_slice(values);
+        self.valid_constants |= bit;
+        true
     }
 
-    /// Whether the view or table `value` of `kind` must be set at `param`;
-    /// noted as held if so.
+    /// A partial write updates a known parameter. An untracked word must be emitted.
+    pub(crate) fn constant_word(&mut self, param: u32, offset: usize, value: u32) -> bool {
+        let Some(bit) = 1u64.checked_shl(param) else { return true };
+        if self.valid_constants & bit == 0 { return true; }
+        let Some(word) = self.constants[param as usize].get_mut(offset) else { return true };
+        std::mem::replace(word, value) != value
+    }
+
     pub(crate) fn view(&mut self, param: u32, kind: Kind, value: u64) -> bool {
         count(VIEWS_ASKED);
-        match self.views.iter_mut().find(|(p, ..)| *p == param) {
-            Some((_, k, v)) if *k == kind && *v == value => {
-                count(VIEWS_LEFT_OUT);
-                false
-            }
-            Some(entry) => {
-                *entry = (param, kind, value);
-                true
-            }
-            None => {
-                self.views.push((param, kind, value));
-                true
-            }
+        let Some(bit) = 1u64.checked_shl(param) else { return true };
+        let i = param as usize;
+        let view = Some((kind, value));
+        if self.valid_views & bit != 0 && self.views[i] == view {
+            count(VIEWS_LEFT_OUT);
+            return false;
         }
+        if self.views.len() <= i {
+            self.views.resize(i + 1, None);
+        }
+        self.views[i] = view;
+        self.valid_views |= bit;
+        true
     }
 }
 
@@ -115,11 +133,16 @@ const VIEWS_LEFT_OUT: usize = 3;
 static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 fn count(which: usize) {
-    COUNTS[which].fetch_add(1, Relaxed);
+    if measuring() {
+        COUNTS[which].fetch_add(1, Relaxed);
+    }
 }
 
 /// The 600-frame line: called at each graphics bind with the switch on.
 pub(crate) fn report() {
+    if !measuring() {
+        return;
+    }
     static FROM: AtomicU64 = AtomicU64::new(u64::MAX);
     let frame = crate::frame::current();
     let from = FROM.load(Relaxed);
@@ -133,7 +156,7 @@ pub(crate) fn report() {
     let frames = (frame - from) as f64;
     let [ca, cl, va, vl] = COUNTS.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames);
     tracing::info!(
-        "graphics root arguments a frame over {frames:.0} frames (VICTORY_ROOT_ARG_SKIP): constants set {:.0} of {:.0} asked \
+        "graphics and compute root arguments a frame over {frames:.0} frames (VICTORY_ROOT_ARG_SKIP): constants set {:.0} of {:.0} asked \
          ({:.0} left out as held), root views and one-view tables set {:.0} of {:.0} ({:.0} left out)",
         ca - cl,
         ca,
@@ -147,6 +170,25 @@ pub(crate) fn report() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_constants_and_changed_vertex_slots_match_the_emitted_state() {
+        let mut roots = RootArgs::default();
+        assert!(roots.constant_word(2, 0, 7));
+        assert!(roots.constants(2, &[6, 7]));
+        assert!(!roots.constant_word(2, 1, 7));
+        assert!(roots.constant_word(2, 0, 7));
+        assert!(!roots.constants(2, &[7, 7]));
+        let mut inputs = InputBindings::default();
+        let mut views = [D3D12_VERTEX_BUFFER_VIEW::default(); 5];
+        assert_eq!(inputs.vertices(&views), 0..5);
+        assert!(inputs.vertices(&views).is_empty());
+        views[1].BufferLocation = 256;
+        views[3].StrideInBytes = 8;
+        assert_eq!(inputs.vertices(&views), 1..4);
+        inputs.forget_vertex(2);
+        assert_eq!(inputs.vertices(&views), 2..3);
+    }
 
     #[test]
     fn an_argument_is_set_again_only_when_it_changed() {

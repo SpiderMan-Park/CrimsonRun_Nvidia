@@ -93,11 +93,17 @@
         "source": "https://git.gtahub.st/github/ubiquitarianism--leonida/commit/ab3bf6eceeb3f87807f71a0fd42872d503a0a208",
         "author": "ubiquitarianism",
         "change": "Pace rendering and use measured game and camera steps"
+      },
+      {
+        "revision": "717b90233537e230781ee29d74fc21d9670826a0",
+        "source": "https://git.gtahub.st/github/ubiquitarianism--leonida/commit/717b90233537e230781ee29d74fc21d9670826a0",
+        "author": "MoonEyes",
+        "change": "Preserve both valid shipping FidelityFX context sizes on the Series S stand-in path."
       }
     ]
   },
   "darner": {
-    "source": "https://github.com/tyr0nsur/Darner",
+    "source": "https://git.gtahub.st/TrustNo1/Darner",
     "head": "321e1ad39f8e98d4f2d23a5dac9e795c4966ea2b",
     "snapshot": "https://github.com/tyr0nsur/Darner/tree/321e1ad39f8e98d4f2d23a5dac9e795c4966ea2b",
     "patches": [
@@ -144,6 +150,42 @@
         "playDefault": "https://git.gtahub.st/github/codefloe.com--TrustNo1--Darner/commit/c89739685852c599899b32061007fb90ade605fc",
         "author": "trustno1-coder",
         "change": "Keep NVIDIA's startup virtual reservations outside the guest address window during the DLSS device handover, preventing large title allocations from failing (#238, #291)."
+      },
+      {
+        "revision": "12285298f7b79ecc8cf4e0aade4d933627b6855d",
+        "source": "https://git.gtahub.st/TrustNo1/Darner/commit/12285298f7b79ecc8cf4e0aade4d933627b6855d",
+        "author": "trustno1-coder",
+        "change": "Wait for the heap refresh only when a recorded list depended on one. Crimson tracks this with its recording epoch."
+      },
+      {
+        "revision": "3c8469ce6479fc107653cb82f7f9616cd73ac8fa",
+        "source": "https://git.gtahub.st/TrustNo1/Darner/commit/3c8469ce6479fc107653cb82f7f9616cd73ac8fa",
+        "author": "trustno1-coder",
+        "change": "Bound texture submission waits to passes already opened at command-list close."
+      },
+      {
+        "revision": "ee0136e9449dd70fd4052861a1583cb9ff099d52",
+        "source": "https://git.gtahub.st/TrustNo1/Darner/commit/ee0136e9449dd70fd4052861a1583cb9ff099d52",
+        "author": "trustno1-coder",
+        "change": "Persist an observed sample-mask variant and queue it when the same base pipeline is created again."
+      },
+      {
+        "revision": "9c6fe0c71a86f89222f033e4256370b21e217a77",
+        "source": "https://git.gtahub.st/TrustNo1/Darner/commit/9c6fe0c71a86f89222f033e4256370b21e217a77",
+        "author": "trustno1-coder",
+        "change": "Account for actual non-texture allocations against the initial texture park reservation."
+      },
+      {
+        "revision": "d8a3dec23cbb005526157563edd8b62cc326e5f5",
+        "source": "https://git.gtahub.st/TrustNo1/Darner/commit/d8a3dec23cbb005526157563edd8b62cc326e5f5",
+        "author": "trustno1-coder",
+        "change": "Release the initial texture park reservation once observed, including on small frame-generation cards."
+      },
+      {
+        "revision": "30dd75d4163b6ff9021930bb2951ae570d05eb2b",
+        "source": "https://git.gtahub.st/TrustNo1/Darner/commit/30dd75d4163b6ff9021930bb2951ae570d05eb2b",
+        "author": "trustno1-coder",
+        "change": "Correct double-reserved memory on large cards with live frame generation, preserving manual texture limits."
       }
     ]
   },
@@ -170,6 +212,29 @@
         "source": "https://git.gtahub.st/github/Androtim--MiniVI/commit/d18d629106df1665740180571e7b8146d6787efc",
         "author": "Androtim",
         "change": "Recycle detached thin lists and cap idle host lists"
+      },
+      {
+        "revision": "0c7679d652be4771b3664487937645c843489b28",
+        "source": "https://git.gtahub.st/github/Androtim--MiniVI/commit/0c7679d652be4771b3664487937645c843489b28",
+        "author": "Androtim",
+        "change": "Extend Crimson root bindings to compute and the input assembler. Invalidate each recording and indirect or external state change."
+      },
+      {
+        "revision": "21fcafdc00cfed4563ca08f2d4af9aeee8d166a1",
+        "source": "https://git.gtahub.st/github/Androtim--MiniVI/commit/21fcafdc00cfed4563ca08f2d4af9aeee8d166a1",
+        "author": "Androtim",
+        "change": "Size the normal CPU texture staging block by physical RAM and preserve the existing request size and driver-OOM fallback."
+      }
+    ]
+  },
+  "revictory": {
+    "source": "https://git.gtahub.st/github/ReTerryDavis--ReVIctory",
+    "patches": [
+      {
+        "revision": "5ccd6e46000e20feca26163bcad2b4095df0f08b",
+        "source": "https://git.gtahub.st/github/ReTerryDavis--ReVIctory/commit/5ccd6e46000e20feca26163bcad2b4095df0f08b",
+        "author": "zeex64",
+        "change": "Reuse validated shader objects in offline pipeline workers and group the selected recipes by shader while preserving play history and profile priority."
       }
     ]
   }

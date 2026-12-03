@@ -1,8 +1,8 @@
 {
   "engine": {
     "name": "Crimson.exe",
-    "size": 30475776,
-    "sha256": "5faea00ebb7416fd1a5040bca2fefb1436247dfad4e77fffb9dd3e8f0329c458"
+    "size": 30499840,
+    "sha256": "7a7c9aadc0425ba18f55084e2273c291ae71f6cc2cd8c9651c985d6c46ae90df"
   },
   "legacy_engine": {
     "name": "Scarlett-RTX5060.exe",
@@ -157,8 +157,12 @@
     {
       "size": 30475264,
       "sha256": "da6ccb981e8246f64c0a31893d47ec1e77d3691d3ae34a73406d21899be53689"
+    },
+    {
+      "size": 30475776,
+      "sha256": "5faea00ebb7416fd1a5040bca2fefb1436247dfad4e77fffb9dd3e8f0329c458"
     }
   ],
-  "source_sha256": "d87c96bfdf093bb2e66292774e72f97e7f0f39c85f45f293b9c95104c40104c4",
+  "source_sha256": "cbde6297a3d2d387f52654008becbd8d4ab9536fd8efc7c7f594818c416e3e0e",
   "keyboard_profile": true
 }

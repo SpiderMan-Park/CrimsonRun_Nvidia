@@ -482,11 +482,30 @@ pub fn count(dir: &Path) -> usize {
 
 /// The key of each pipeline known in `dir`, as the early list has it.
 pub fn keys(dir: &Path) -> Vec<String> {
-    let mut all = Vec::new();
-    if walk_pipelines(dir, |_, e| {
-        all.push(e.get(..16).unwrap_or_default().iter().map(|b| format!("{b:02x}")).collect());
-    }).is_err() { all.clear() }
-    all
+    index_for_warm(dir).map(|(keys, _)| keys).unwrap_or_default()
+}
+
+/// Primary shader per recipe. Nearby variants can share their decoded shader within a worker.
+fn shader_group(entry: &[u8]) -> [u8; 32] {
+    let Some((&count, rest)) = entry.get(16..).and_then(|b| b.split_first()) else { return [0; 32] };
+    let mut best = None;
+    for stage in rest.chunks_exact(33).take(count.into()) {
+        let rank = match stage[0] { 1 => 6, 5 => 5, 7 => 4, 4 => 3, 6 => 2, 0 => 1, _ => 0 };
+        if best.is_none_or(|(was, _)| rank > was) {
+            best = Some((rank, &stage[1..]));
+        }
+    }
+    best.map_or([0; 32], |(_, hash)| hash.try_into().expect("fixed shader hash length"))
+}
+
+pub fn index_for_warm(dir: &Path) -> io::Result<(Vec<String>, Vec<[u8; 32]>)> {
+    let mut keys = Vec::new();
+    let mut groups = Vec::new();
+    walk_pipelines(dir, |_, entry| {
+        keys.push(entry.get(..16).unwrap_or_default().iter().map(|b| format!("{b:02x}")).collect());
+        groups.push(shader_group(entry));
+    })?;
+    Ok((keys, groups))
 }
 
 /// What a driver's cached pipelines depend on besides the title's: the
@@ -544,14 +563,8 @@ pub fn names(dir: &Path, which: &[usize], threads: usize) -> Vec<Option<String>>
         let workers: Vec<_> = (0..threads)
             .map(|t| {
                 s.spawn(move || {
-                    let Ok(mut file) = std::fs::File::open(dir.join(SHADERS)) else { return Vec::new() };
-                    let mut read = |hash: &[u8; 32]| {
-                        let &(at, len) = places.get(hash)?;
-                        let mut bytes = vec![0; len as usize];
-                        file.seek(SeekFrom::Start(at)).ok()?;
-                        file.read_exact(&mut bytes).ok()?;
-                        Some(bytes)
-                    };
+                    let Ok(file) = std::fs::File::open(dir.join(SHADERS)) else { return Vec::new() };
+                    let mut read = JournalShaders::new(file, places);
                     (t..entries.len())
                         .step_by(threads)
                         .map(|i| {
@@ -618,10 +631,10 @@ pub fn keep_library() {
 /// there is one.
 pub fn make(dir: &Path, which: &[usize], mut each: impl FnMut(usize, Option<(f64, bool)>)) {
     let mut places = HashMap::new();
-    walk_shaders(dir, |stage, hash, at, len| {
-        places.insert(hash, (stage, at, len));
+    walk_shaders(dir, |_, hash, at, len| {
+        places.insert(hash, (at, len));
     });
-    let Ok(mut file) = std::fs::File::open(dir.join(SHADERS)) else { return };
+    let Ok(file) = std::fs::File::open(dir.join(SHADERS)) else { return };
     let wanted: HashSet<usize> = which.iter().copied().collect();
     let mut entries = HashMap::new();
     if walk_pipelines(dir, |n, bytes| {
@@ -629,13 +642,7 @@ pub fn make(dir: &Path, which: &[usize], mut each: impl FnMut(usize, Option<(f64
             entries.insert(n, bytes.to_vec());
         }
     }).is_err() { return }
-    let mut read = |hash: &[u8; 32]| {
-        let &(_, at, len) = places.get(hash)?;
-        let mut bytes = vec![0; len as usize];
-        file.seek(SeekFrom::Start(at)).ok()?;
-        file.read_exact(&mut bytes).ok()?;
-        Some(bytes)
-    };
+    let mut read = JournalShaders::new(file, &places);
     for n in which {
         let Some(entry) = entries.get(n) else { continue };
         each(*n, None);
@@ -652,10 +659,10 @@ pub fn make(dir: &Path, which: &[usize], mut each: impl FnMut(usize, Option<(f64
 #[allow(clippy::type_complexity)]
 pub(super) fn recipes(dir: &Path, wanted: &HashSet<String>) -> Vec<(Vec<Arc<Shader>>, Option<Box<GraphicsState>>)> {
     let mut places = HashMap::new();
-    walk_shaders(dir, |stage, hash, at, len| {
-        places.insert(hash, (stage, at, len));
+    walk_shaders(dir, |_, hash, at, len| {
+        places.insert(hash, (at, len));
     });
-    let Ok(mut file) = std::fs::File::open(dir.join(SHADERS)) else { return Vec::new() };
+    let Ok(file) = std::fs::File::open(dir.join(SHADERS)) else { return Vec::new() };
     let mut entries = Vec::new();
     // (A failed read leaves the entries read before it.)
     let _ = walk_pipelines(dir, |_, bytes| {
@@ -664,20 +671,45 @@ pub(super) fn recipes(dir: &Path, wanted: &HashSet<String>) -> Vec<(Vec<Arc<Shad
             entries.push(bytes.to_vec());
         }
     });
-    let mut read = |hash: &[u8; 32]| {
-        let &(_, at, len) = places.get(hash)?;
-        let mut bytes = vec![0; len as usize];
-        file.seek(SeekFrom::Start(at)).ok()?;
-        file.read_exact(&mut bytes).ok()?;
-        Some(bytes)
-    };
+    let mut read = JournalShaders::new(file, &places);
     entries.iter().filter_map(|entry| parse(entry, &mut read)).collect()
 }
 
+/// A worker keeps each shader it has already verified in this journal.
+/// Pipelines often reuse the same vertex and pixel programs with different graphics state.
+struct JournalShaders<'a, R> {
+    file: R,
+    places: &'a HashMap<[u8; 32], (u64, u32)>,
+    loaded: HashMap<(u8, [u8; 32]), Arc<Shader>>,
+}
+
+impl<'a, R: Read + Seek> JournalShaders<'a, R> {
+    fn new(file: R, places: &'a HashMap<[u8; 32], (u64, u32)>) -> Self {
+        Self { file, places, loaded: HashMap::new() }
+    }
+
+    fn shader(&mut self, stage: u8, hash: &[u8; 32]) -> Option<Arc<Shader>> {
+        let stage_name = STAGES.get(usize::from(stage))?;
+        if let Some(ready) = self.loaded.get(&(stage, *hash)) {
+            return Some(ready.clone());
+        }
+        let &(at, len) = self.places.get(hash)?;
+        self.file.seek(SeekFrom::Start(at)).ok()?;
+        let mut bytes = vec![0; len as usize];
+        self.file.read_exact(&mut bytes).ok()?;
+        if blake3::hash(&bytes).as_bytes() != hash {
+            return None;
+        }
+        let shader = super::shader(stage_name, &bytes);
+        self.loaded.insert((stage, *hash), shader.clone());
+        Some(shader)
+    }
+}
+
 #[allow(clippy::type_complexity)]
-fn parse(
+fn parse<R: Read + Seek>(
     entry: &[u8],
-    read: &mut impl FnMut(&[u8; 32]) -> Option<Vec<u8>>,
+    read: &mut JournalShaders<'_, R>,
 ) -> Option<(Vec<Arc<Shader>>, Option<Box<GraphicsState>>)> {
     let mut rest = entry.get(16..)?;
     let (&count, after) = rest.split_first()?;
@@ -688,7 +720,7 @@ fn parse(
         rest = after;
         let mut hash = [0; 32];
         hash.copy_from_slice(&head[1..]);
-        shaders.push(super::shader(STAGES.get(usize::from(head[0]))?, &read(&hash)?));
+        shaders.push(read.shader(head[0], &hash)?);
     }
     let (&graphics, rest) = rest.split_first()?;
     let g = match graphics {
@@ -845,6 +877,34 @@ impl GraphicsState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warm_group_uses_the_pixel_shader_before_vertex_and_compute() {
+        let mut entry = vec![0; 16];
+        entry.push(3);
+        for (stage, hash) in [(0, 7), (1, 9), (5, 11)] {
+            entry.push(stage);
+            entry.extend_from_slice(&[hash; 32]);
+        }
+        assert_eq!(shader_group(&entry), [9; 32]);
+        assert_eq!(shader_group(&entry[..17]), [0; 32]);
+        assert_eq!(shader_group(&[]), [0; 32]);
+    }
+
+    #[test]
+    fn journal_shader_is_read_once_and_checked_against_its_recorded_hash() {
+        let bytes = b"known shader reuse test";
+        let hash = *blake3::hash(bytes).as_bytes();
+        let wrong = [0u8; 32];
+        let places = HashMap::from([(hash, (0, bytes.len() as u32)), (wrong, (0, bytes.len() as u32))]);
+        let mut reader = JournalShaders::new(std::io::Cursor::new(bytes.to_vec()), &places);
+        assert!(reader.shader(1, &wrong).is_none());
+        assert!(reader.shader(255, &hash).is_none());
+        let first = reader.shader(1, &hash).unwrap();
+        reader.file.get_mut().clear();
+        assert!(Arc::ptr_eq(&first, &reader.shader(1, &hash).unwrap()));
+        assert!(reader.shader(5, &hash).is_none());
+    }
 
     #[test]
     fn a_state_comes_back_as_it_was() {

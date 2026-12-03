@@ -215,7 +215,7 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     }
     let done_file = dir.join("warm-done.txt");
     let bad_file = dir.join("warm-bad.txt");
-    let keys = known::keys(&dir);
+    let (keys, groups) = known::index_for_warm(&dir).context("reading the pipeline journal")?;
     if keys.is_empty() {
         println!("No pipeline records yet. Load a 3D scene once, then repeat preparation.");
         return Ok(());
@@ -255,6 +255,9 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     let unnamed = names.iter().filter(|n| n.is_none()).count();
     let (mut all, reused, twins) = to_make(&candidates, &names, &done, again);
     all.truncate(limit.unwrap_or(usize::MAX));
+    // Keep the same selected recipes and priority. Group only after deduplication and
+    // truncation, so a capped warm produces the same entries as earlier versions.
+    all.sort_by_key(|&n| (!early.contains(keys[n].as_str()), groups[n], &keys[n]));
     let names: std::collections::HashMap<usize, String> =
         candidates.iter().copied().zip(names).filter_map(|(n, name)| Some((n, name?))).collect();
     println!(
@@ -535,7 +538,7 @@ pub fn into_library(jobs: Option<usize>, include_common: bool) -> Result<()> {
     let dir = folder()?;
     let cfg = victory_core::Config::load()?;
     known::use_library(cfg.cache_subdir("shaders")?);
-    let keys = known::keys(&dir);
+    let (keys, groups) = known::index_for_warm(&dir).context("reading the pipeline journal")?;
     let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap_or_default();
     let (bad, early, slow) = (read("warm-bad.txt"), read("early-pipelines.txt"), read("slow-pipelines.txt"));
     // As `run` took them: one that ended a process for another translator,
@@ -556,7 +559,7 @@ pub fn into_library(jobs: Option<usize>, include_common: bool) -> Result<()> {
             !bad.contains(key) && (early.contains(key) || common.contains(key) || slow.contains(key))
         })
         .collect();
-    all.sort_by_key(|&n| (!early.contains(keys[n].as_str()), !common.contains(keys[n].as_str()), &keys[n]));
+    all.sort_by_key(|&n| (!early.contains(keys[n].as_str()), !common.contains(keys[n].as_str()), groups[n], &keys[n]));
     if include_common {
         let matched = all.iter().filter(|&&n| common.contains(keys[n].as_str())).count();
         println!("{matched} bundled common pipeline IDs matched recipes in this game.");

@@ -121,6 +121,7 @@ impl Plan {
         set("VICTORY_PIPELINE_BOOK", "1");
         if streamline.is_some() {
             set("VICTORY_TEX_PARK_LESS_MB", "2300");
+            set("VICTORY_TEX_PARK_LESS_SETTLE", "1");
         }
         settings
     }

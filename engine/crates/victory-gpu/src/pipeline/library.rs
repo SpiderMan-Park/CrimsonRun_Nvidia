@@ -1844,7 +1844,18 @@ pub(crate) fn wanted_early(key: &str) -> bool {
     if *ALL.get_or_init(|| std::env::var_os("VICTORY_EARLY_ALL").is_some_and(|v| v == "1")) {
         return true;
     }
+    listed(key)
+}
+
+/// Whether `key` is on the early list itself (`VICTORY_EARLY_ALL` aside).
+pub(crate) fn listed(key: &str) -> bool {
     used().as_ref().is_some_and(|s| s.contains(key))
+}
+
+/// The early list's entry for the sample-mask variant of the title pipeline with `key`
+/// ([`super::make::masked_drawn`]).
+pub(crate) fn masked_entry(key: &str) -> String {
+    format!("{key}+mask")
 }
 
 /// The keys of the early list: the pipelines earlier runs drew with.
@@ -2422,6 +2433,17 @@ mod tests {
     }
 
     /// A key is new to the early list once.
+    #[test]
+    fn masked_history_marks_only_the_matching_pipeline_variant() {
+        let base = "test-masked-history-base";
+        let variant = masked_entry(base);
+        assert!(!listed(&variant));
+        assert!(note_used(&variant));
+        assert!(listed(&variant));
+        assert!(!listed(base));
+        assert!(!listed(&masked_entry("other-test-masked-history-base")));
+    }
+
     #[test]
     fn a_used_key_is_new_once() {
         assert!(note_used("a-used-key-is-new-once"));

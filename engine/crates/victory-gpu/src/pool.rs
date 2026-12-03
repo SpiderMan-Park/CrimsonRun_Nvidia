@@ -1070,7 +1070,78 @@ pub(crate) fn park_card_target() -> u64 {
     // the world loads, taken off as megabytes. It is the same on every card (render targets,
     // copies of title buffers and frame generation came to 2.3 GB at 1440p), so a share of
     // the budget left a 12 GB card too little and a 16 GB card more than it needed.
-    park_target_less_kept(park_target_with(CARD_BUDGET.load(Ordering::Relaxed), limit, given, percent), PARK_LESS.load(Ordering::Relaxed))
+    let less = if PARK_LESS_SETTLED.load(Ordering::Relaxed) { 0 } else { PARK_LESS.load(Ordering::Relaxed) };
+    let budget = CARD_BUDGET.load(Ordering::Relaxed);
+    let target = park_target_with(budget, limit, given, percent);
+    if given.is_some() {
+        return park_target_less_kept(target, less);
+    }
+    let budget = limit.map_or(budget, |mb| if budget == 0 { mb << 20 } else { budget.min(mb << 20) });
+    park_target_less_on(budget, target, less)
+}
+
+/// Cards of this budget and more ([`park_target_less_on`]): 16 GB ones (about 14.6 to 15.2
+/// GB), not 12 GB ones (about 11.2 GB), where `VICTORY_TEX_PARK_LESS_MB` was measured.
+const PARK_LESS_BIG: u64 = 13 << 30;
+
+/// What frame generation takes of the card for itself, at most (1.5 to 2 GB).
+const FRAMEGEN_ROOM: u64 = 2 << 30;
+
+/// The park's `target` (a share of `budget`) less `less`, the room for what comes onto the
+/// card after the world loads ([`park_card_target`]). The share leaves room for frame
+/// generation, and `less` was measured on 12 GB cards; on bigger ones the two counted the
+/// same room twice: an RTX 5070 Ti with a 15.2 GB budget stopped placing textures at 9.9 GB,
+/// parked 44,166 of them with 6.2 GB in the PC's memory, and drew white trees (ShaB4NG,
+/// 2026-12-03; the same on an RTX 4080 SUPER, 13.5 GB shared). From [`PARK_LESS_BIG`] up,
+/// the target is at least the budget less `less` and frame generation's room, never more
+/// than the share.
+pub(crate) fn park_target_less_on(budget: u64, target: u64, less: u64) -> u64 {
+    let lower = park_target_less_kept(target, less);
+    if less == 0 || budget < PARK_LESS_BIG {
+        return lower;
+    }
+    lower.max(budget.saturating_sub(less.saturating_add(FRAMEGEN_ROOM))).min(target.max(lower))
+}
+
+/// `VICTORY_TEX_PARK_LESS_SETTLE=1` (off, under test): the room `VICTORY_TEX_PARK_LESS_MB` takes
+/// off is for what comes onto the card after the textures placed while the world loads (render
+/// targets, copies of title buffers, frame generation). Once that has come, DXGI's figure the
+/// target is weighed against already holds it, and taking it off again stopped a 16 GB card
+/// (budget 12,288 MB, frame generation 4x) at 7.5 GB with 4.5 GB free while 9.1 GB of
+/// textures waited in the PC's shared memory: blur, cars showing late, stalls of 3-5 s.
+fn park_less_settle_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TEX_PARK_LESS_SETTLE").is_some_and(|v| v == "1"))
+}
+
+/// The card's use that is not texture blocks (DXGI's figure less the card's texture blocks)
+/// when first weighed, and whether it has since grown by `VICTORY_TEX_PARK_LESS_MB`
+/// ([`park_less_settled`]).
+static PARK_LESS_BASE: AtomicU64 = AtomicU64::new(u64::MAX);
+static PARK_LESS_SETTLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the room taken off has come: the card's other use grew by `less` since `base`.
+pub(crate) fn park_less_settled(base: u64, other: u64, less: u64) -> bool {
+    less != 0 && base != u64::MAX && other >= base.saturating_add(less)
+}
+
+/// Weighs [`park_less_settled`] for a pass that found the card at `used` bytes.
+fn park_less_settle(used: u64) {
+    if !park_less_settle_on() || PARK_LESS_SETTLED.load(Ordering::Relaxed) {
+        return;
+    }
+    let less = PARK_LESS.load(Ordering::Relaxed);
+    if less == 0 { return; }
+    let [_, _, card_blocks, _] = park_blocks();
+    let other = used.saturating_sub(card_blocks * BLOCK);
+    let base = PARK_LESS_BASE.fetch_min(other, Ordering::Relaxed).min(other);
+    if park_less_settled(base, other, less) {
+        if PARK_LESS_SETTLED.swap(true, Ordering::Relaxed) { return; }
+        tracing::info!(
+            "texture park: non-texture VRAM grew by {} MiB, releasing the initial reservation (VICTORY_TEX_PARK_LESS_SETTLE=1)",
+            (other - base) >> 20
+        );
+    }
 }
 
 /// `VICTORY_TEX_PARK_LESS_MB`, in bytes ([`park_card_target`]).
@@ -1144,7 +1215,8 @@ pub(crate) fn park_target_less_kept(target: u64, kept: u64) -> u64 {
 /// The texture pass's word on card blocks ([`card_may_grow`]) and parked
 /// blocks ([`refresh_park_shared_room`]).
 pub(crate) fn park_card_room(room: bool, memory: Option<[u64; 4]>) {
-    if let Some([budget, _, shared_budget, shared_used]) = memory {
+    if let Some([budget, used, shared_budget, shared_used]) = memory {
+        park_less_settle(used);
         CARD_BUDGET.store(budget, Ordering::Relaxed);
         PC_SHARED[0].store(shared_budget, Ordering::Relaxed);
         PC_SHARED[1].store(shared_used, Ordering::Relaxed);
@@ -1852,6 +1924,12 @@ struct StagingGrowth {
     retry_full_at: u64,
 }
 
+/// Choose the normal staging allocation before applying the driver OOM backoff.
+fn staging_block_size(trim: bool, small_ram: bool, limited_ram: bool, minimum: u64) -> u64 {
+    let block = if trim || small_ram { TRIM_BLOCK } else if limited_ram { 32 << 20 } else { BLOCK };
+    block.max(minimum.next_power_of_two()).min(BLOCK)
+}
+
 impl StagingGrowth {
     /// Reuse a successful smaller size during the pool's backoff interval.
     /// Below 16 MiB, try just the rounded request to bound driver calls.
@@ -1859,15 +1937,14 @@ impl StagingGrowth {
         &mut self,
         bytes: u64,
         now: u64,
+        full: u64,
         mut make: impl FnMut(u64) -> windows::core::Result<T>,
     ) -> Result<(T, u64), (u64, windows::core::Error)> {
         let minimum = bytes.next_multiple_of(64 << 10);
-        // ([`trim_on`]: blocks of 16 MiB, or what the piece needs up to [`BLOCK`].)
-        let full = if trim_on() { host_block().max(minimum.next_power_of_two()).min(BLOCK) } else { BLOCK };
         let mut size = if now >= self.retry_full_at {
             full
         } else if self.preferred >= minimum {
-            self.preferred
+            self.preferred.min(full)
         } else {
             minimum.next_power_of_two()
         };
@@ -1911,7 +1988,8 @@ pub(crate) fn staging(host: &crate::host::Host, bytes: u64) -> Option<(StagingPi
         // Copy the growth preference so neither lock is held across D3D12 calls.
         let previous = *lock(&STAGING_GROWTH);
         let mut growth = previous;
-        BlockGrowth::Attempted(match growth.make(bytes, now(), |size| host.try_upload_buffer_own(size)) {
+        let full = staging_block_size(trim_on(), crate::residency::small_host_ram(), crate::residency::limited_host_ram(), bytes);
+        BlockGrowth::Attempted(match growth.make(bytes, now(), full, |size| host.try_upload_buffer_own(size)) {
             Ok(((buffer, data), size)) => {
                 if growth != previous {
                     growth.retry_full_at = now().saturating_add(GROWTH_BACKOFF_MS);
@@ -2818,6 +2896,22 @@ mod tests {
     }
 
     #[test]
+    fn an_observed_framegen_reservation_is_only_counted_once() {
+        let mib = 1u64 << 20;
+        let reserve = 2300 * mib;
+        let small = 6860 * mib;
+        let large = 15565 * mib;
+        let target = |budget: u64| budget / 100 * 80;
+        assert_eq!(park_target_less_on(small, target(small), reserve), target(small) - reserve);
+        assert_eq!(park_target_less_on(large, target(large), reserve), large - reserve - FRAMEGEN_ROOM);
+        assert_eq!(park_target_less_on(small, target(small), 0), target(small));
+        assert!(!park_less_settled(u64::MAX, large, reserve));
+        assert!(!park_less_settled(small, small + reserve - 1, reserve));
+        assert!(park_less_settled(small, small + reserve, reserve));
+        assert!(!park_less_settled(small, large, 0));
+    }
+
+    #[test]
     fn the_park_leaves_the_room_kept_for_buffer_copies() {
         const GIB: u64 = 1 << 30;
         assert_eq!(park_target_less_kept(10 * GIB, 0), 10 * GIB);
@@ -3439,6 +3533,31 @@ mod tests {
     }
 
     #[test]
+    fn staging_blocks_scale_with_system_ram_and_fit_the_upload() {
+        let m = 1 << 20;
+        assert_eq!(staging_block_size(false, true, true, 2 * m), 16 * m);
+        assert_eq!(staging_block_size(false, false, true, 2 * m), 32 * m);
+        assert_eq!(staging_block_size(false, false, false, 2 * m), BLOCK);
+        assert_eq!(staging_block_size(true, false, false, 18 * m), 32 * m);
+        assert_eq!(staging_block_size(false, true, true, 38 * m), BLOCK);
+    }
+
+    #[test]
+    fn staging_profiles_allocate_the_expected_d3d12_upload_buffer() {
+        let Some(host) = crate::host::host() else { return };
+        let mib = 1u64 << 20;
+        for (small, limited, expected) in [(true, true, 16), (false, true, 32), (false, false, 64)] {
+            let full = staging_block_size(false, small, limited, 2 * mib);
+            let mut growth = StagingGrowth { preferred: BLOCK, retry_full_at: 0 };
+            let ((buffer, _), size) = growth.make(2 * mib, 0, full, |n| host.try_upload_buffer_own(n)).unwrap();
+            // SAFETY: a live buffer created on the host D3D12 device.
+            let width = unsafe { buffer.GetDesc() }.Width;
+            assert_eq!((size, width), (expected * mib, expected * mib));
+            eprintln!("D3D12 staging buffer for a 2 MiB request: {} MiB", width / mib);
+        }
+    }
+
+    #[test]
     fn trimmed_staging_blocks_are_small_unless_the_piece_needs_more() {
         // (The rule of `StagingGrowth::make` with `trim_on`.)
         let full = |bytes: u64| TRIM_BLOCK.max(bytes.next_multiple_of(64 << 10).next_power_of_two()).min(BLOCK);
@@ -3476,7 +3595,7 @@ mod tests {
         let mut pool = Pool::new(0);
         let mut growth = StagingGrowth { preferred: BLOCK, retry_full_at: 0 };
         let (first, size, _) = pool.take_sized(8 * mib, 512, 0, Ripe::ALL, || {
-            growth.make(8 * mib, 0, |size| {
+            growth.make(8 * mib, 0, BLOCK, |size| {
                 attempts.push(size);
                 if size > 16 * mib { Err(E_OUTOFMEMORY.into()) } else { Ok(size) }
             }).ok()
@@ -3494,8 +3613,8 @@ mod tests {
         pool.reclaim(REST, 0, true);
         assert_eq!(pool.blocks(), 0);
         assert_eq!(pool.free_bytes, 0);
-        assert_eq!(growth.make(8 * mib, 100, Ok).unwrap().1, 16 * mib);
-        assert_eq!(growth.make(8 * mib, 500, Ok).unwrap().1, BLOCK);
+        assert_eq!(growth.make(8 * mib, 100, BLOCK, Ok).unwrap().1, 16 * mib);
+        assert_eq!(growth.make(8 * mib, 500, BLOCK, Ok).unwrap().1, BLOCK);
     }
 
     #[test]
@@ -3505,7 +3624,7 @@ mod tests {
         let mib = 1 << 20;
         let mut attempts = Vec::new();
         let mut growth = StagingGrowth { preferred: BLOCK, retry_full_at: 0 };
-        let (size, error) = growth.make::<()>(17 * mib, 0, |size| {
+        let (size, error) = growth.make::<()>(17 * mib, 0, BLOCK, |size| {
             attempts.push(size);
             Err(E_OUTOFMEMORY.into())
         }).unwrap_err();
@@ -3513,7 +3632,7 @@ mod tests {
         assert_eq!(attempts, [64 * mib, 32 * mib, 17 * mib]);
 
         attempts.clear();
-        let (size, error) = growth.make::<()>(mib, 0, |size| {
+        let (size, error) = growth.make::<()>(mib, 0, BLOCK, |size| {
             attempts.push(size);
             Err(E_INVALIDARG.into())
         }).unwrap_err();

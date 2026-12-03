@@ -3817,7 +3817,8 @@ pub(crate) fn room_line(budget: u64) -> u64 {
     static FRAMEGEN_RESERVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let framegen_reserve = *FRAMEGEN_RESERVE
         .get_or_init(|| std::env::var_os("VICTORY_FRAMEGEN_ROOM_RESERVE").is_some());
-    let line = room_line_for(budget, percent, framegen_reserve, crate::streamline::framegen_available());
+    let live = framegen_reserve && crate::streamline::framegen_live();
+    let line = room_line_for(budget, percent, framegen_reserve, crate::streamline::framegen_available(), live);
     small_card_line(budget, line, crate::host::automatic_texture_headroom())
 }
 
@@ -3853,11 +3854,18 @@ fn line_less_headroom(budget: u64) -> u64 {
 }
 
 #[cfg(any(windows, test))]
-fn room_line_for(budget: u64, percent: Option<u64>, framegen_reserve: bool, framegen_available: bool) -> u64 {
+fn room_line_for(budget: u64, percent: Option<u64>, framegen_reserve: bool, framegen_available: bool, live: bool) -> u64 {
     if framegen_reserve && !framegen_available {
         return budget / 100 * percent.unwrap_or(80).min(80);
     }
-    percent.map_or_else(|| line_for(budget), |p| budget / 100 * p.clamp(50, 97))
+    let line = percent.map_or_else(|| line_for(budget), |p| budget / 100 * p.clamp(50, 97));
+    // The automatic 80% line reserves memory before FG starts. Once the driver
+    // reports it live, DXGI already counts those allocations in current usage.
+    if framegen_reserve && percent == Some(80) && live && budget >= 13 << 30 {
+        line.max(line_for(budget).saturating_sub(512 << 20))
+    } else {
+        line
+    }
 }
 
 /// The budget less what is left free for the host's own needs that are
@@ -8275,7 +8283,7 @@ mod tests {
         // A 50% texture room setting is supported. The 256 MiB face
         // headroom puts the queue below the minimum percentage for eviction.
         let budget = mb(6910);
-        let line = room_line_for(budget, Some(50), false, false) - mb(256);
+        let line = room_line_for(budget, Some(50), false, false, false) - mb(256);
         let settings = (85, 75, mb(256));
         assert_eq!(
             slot_plan_for_queue(false, budget, line, settings, line, false),
@@ -10075,7 +10083,7 @@ float4 lit() : SV_Target { return 1.0; }
         assert_eq!(automatic(1536), line_for(1536 * MIB));
         assert_eq!(automatic(0), 0);
         assert_eq!(small_card_line(7680 * MIB, 7680 * MIB, 512 * MIB), 7680 * MIB);
-        let manual = room_line_for(4096 * MIB, Some(97), false, false);
+        let manual = room_line_for(4096 * MIB, Some(97), false, false, false);
         assert_eq!(small_card_line(4096 * MIB, manual, 0), manual);
     }
 
@@ -10221,9 +10229,16 @@ float4 lit() : SV_Target { return 1.0; }
     fn unsupported_frame_generation_uses_the_conservative_texture_limit() {
         const MIB: u64 = 1 << 20;
         let budget = 5_221 * MIB;
-        assert_eq!(room_line_for(budget, Some(86), true, false), budget / 100 * 80);
-        assert_eq!(room_line_for(budget, Some(86), true, true), budget / 100 * 86);
-        assert_eq!(room_line_for(budget, Some(86), false, false), budget / 100 * 86);
+        assert_eq!(room_line_for(budget, Some(86), true, false, false), budget / 100 * 80);
+        assert_eq!(room_line_for(budget, Some(86), true, true, false), budget / 100 * 86);
+        assert_eq!(room_line_for(budget, Some(86), false, false, false), budget / 100 * 86);
+        let big = 14_705 * MIB;
+        let small = 6_860 * MIB;
+        assert_eq!(room_line_for(big, Some(80), true, true, false), big / 100 * 80);
+        assert_eq!(room_line_for(big, Some(80), true, true, true), line_for(big) - 512 * MIB);
+        assert_eq!(room_line_for(small, Some(80), true, true, true), small / 100 * 80);
+        assert_eq!(room_line_for(big, Some(72), true, true, true), big / 100 * 72);
+        assert_eq!(room_line_for(big, Some(80), false, true, true), big / 100 * 80);
     }
 
     /// The room kept for render targets goes once the world's targets are

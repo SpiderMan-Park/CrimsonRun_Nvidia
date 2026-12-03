@@ -1081,12 +1081,39 @@ fn prefetch() {
     });
 }
 
+/// A draw under the console's sample mask asked for the masked variant of the title pipeline
+/// `plain` for the first time: noted on the early list under the plain pipeline's key, which
+/// is known when the title creates the pipeline (the variant's own is not, until a draw).
+pub(crate) fn masked_drawn(plain: &Pending) {
+    super::library::note_used(&super::library::masked_entry(&plain.key));
+}
+
+/// Whether an earlier run drew with the sample-mask variant of `plain`: made at creation then,
+/// as the plain one. Nutro_Bot (RTX 5080, 2026-12-03): after a full preload plain pipelines
+/// took ~6 ms in play, the masked variants ~440 ms each (some over 1 s), none made ahead.
+/// `VICTORY_MASKED_EARLY=0`: made on the first masked draw only, as before.
+pub(crate) fn masked_wanted(plain: &Pending) -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_MASKED_EARLY").is_none_or(|v| v != "0"))
+        && plain.left_out.is_none()
+        && super::library::listed(&super::library::masked_entry(&plain.key))
+}
+
 /// At the title's creation of a pipeline: starts it at once if an earlier
 /// run drew with it (during loading, so the world's first frames find it),
 /// or if it is a confirmed opening-scene / bake producer.
 pub(crate) fn early(p: &Arc<Pending>) {
     prefetch();
     early_start(p);
+}
+
+/// The base pipeline's marker is available even if the variant's own key was
+/// never flushed to disk. Only callers that found that marker use this path.
+pub(super) fn early_masked(p: &Arc<Pending>) {
+    if p.left_out.is_none() && !p.shaders.is_empty() {
+        super::library::EARLY.fetch_add(1, Ordering::Relaxed);
+        start(p, EARLY);
+    }
 }
 
 fn early_start(p: &Arc<Pending>) {
