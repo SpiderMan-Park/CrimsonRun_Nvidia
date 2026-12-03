@@ -3482,7 +3482,12 @@ pub(crate) fn opened_for_writing(at: usize) {
 fn publish_range(first: usize, last: usize) {
     let g = guards();
     for word in first / 64..last.div_ceil(64) {
-        let mask = in_word(word * 64, first, last);
+        // A fault or an alias write clears its own published bit. Leave existing
+        // bits alone: if one is cleared after this load, the next asking must see it.
+        let mask = in_word(word * 64, first, last) & !PUBLISHED.word(word);
+        if mask == 0 {
+            continue;
+        }
         let ok = (g.clean.word(word) | g.held.word(word)) & mask;
         for bit in BitsOf(ok) {
             let page = word * 64 + bit;
@@ -8080,6 +8085,32 @@ mod tests {
         unsafe { ((two + 8) as *mut u8).write(1) };
         assert_eq!(guard(one, one + BLOCK), Some(vec![page]));
         drop_views(section, &[one, two], BLOCK);
+    }
+
+    #[test]
+    fn sparse_writes_across_a_bitmap_word_survive_republishing() {
+        let _one = crate::watch::one_view_test();
+        const SIZE: usize = 130 * BLOCK;
+        let (section, one, two) = two_views(SIZE);
+        let first = one / BLOCK;
+        let boundary = (first + 1).next_multiple_of(64);
+        let dirty = [boundary - 1, boundary];
+        for view in [one, two] {
+            writes(view, view + SIZE, true).expect("guarded view");
+        }
+        let (before, _) = writes(one, one + SIZE, true).expect("guarded view");
+        for &block in &dirty {
+            written_beside(two + (block - first) * BLOCK);
+        }
+        publish_range(first, first + SIZE / BLOCK);
+        for block in first..first + SIZE / BLOCK {
+            assert_eq!(block_published(block), !dirty.contains(&block));
+        }
+        let (_, records) = writes(one, one + SIZE, true).expect("guarded view");
+        let changed: Vec<_> = records.into_iter().filter_map(|(block, stamp)| (stamp > before).then_some(block)).collect();
+        assert_eq!(changed, dirty);
+        assert!(published(one, one + SIZE));
+        drop_views(section, &[one, two], SIZE);
     }
 
     /// What shaders wrote, put in past the guards and told at one view, is
