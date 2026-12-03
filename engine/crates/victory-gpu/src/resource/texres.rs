@@ -145,6 +145,8 @@ pub(super) struct Settings {
     headroom: u64,
     /// The target never above this.
     most: u64,
+    /// An explicit headroom or maximum owns the residency target.
+    manual_target: bool,
     /// Evicting goes on to this far under the target.
     band: u64,
     /// The most bytes evicted at one look.
@@ -170,9 +172,12 @@ impl Settings {
         // of, neighbours a tier of their own rather than a bar.)
         let two = mode >= 2;
         let three = mode == 3;
+        let headroom = num("VICTORY_TEX_RESIDENCY_HEADROOM_MB");
+        let most = num("VICTORY_TEX_RESIDENCY_MAX_MB");
         Settings {
-            headroom: num("VICTORY_TEX_RESIDENCY_HEADROOM_MB").unwrap_or(700).clamp(128, 4096) * MIB,
-            most: num("VICTORY_TEX_RESIDENCY_MAX_MB").unwrap_or(10_000).clamp(1024, 1 << 20) * MIB,
+            headroom: headroom.unwrap_or(700).clamp(128, 4096) * MIB,
+            most: most.unwrap_or(10_000).clamp(1024, 1 << 20) * MIB,
+            manual_target: headroom.is_some() || most.is_some(),
             band: num("VICTORY_TEX_RESIDENCY_BAND_MB").unwrap_or(256).clamp(32, 2048) * MIB,
             step: num("VICTORY_TEX_RESIDENCY_STEP_MB").unwrap_or(if three { 4096 } else { 1024 }).clamp(64, 8192) * MIB,
             idle_ms: num("VICTORY_TEX_RESIDENCY_IDLE_MS")
@@ -301,8 +306,12 @@ pub(crate) fn on() -> bool {
 
 /// The card's target for a budget of `budget` bytes.
 pub(crate) fn target(budget: u64) -> u64 {
-    let s = settings();
-    target_for(budget, s.headroom, s.most)
+    residency_target(budget, settings(), crate::host::automatic_texture_headroom())
+}
+
+fn residency_target(budget: u64, s: &Settings, automatic_headroom: u64) -> u64 {
+    let line = target_for(budget, s.headroom, s.most);
+    super::small_card_line(budget, line, if s.manual_target { 0 } else { automatic_headroom })
 }
 
 // --- The policy (pure, for the tests) ---------------------------------------
@@ -1874,6 +1883,18 @@ mod tests {
         assert_eq!(target_for(7_400 * MIB, 700 * MIB, 10_000 * MIB), 6_700 * MIB);
         // No budget: nothing.
         assert_eq!(target_for(500 * MIB, 700 * MIB, 10_000 * MIB), 0);
+    }
+
+    #[test]
+    fn residency_targets_credit_existing_headroom_and_respect_explicit_settings() {
+        for mode in 1..=3 {
+            let automatic = Settings::read(mode, |_| None);
+            let manual = Settings::read(mode, |k| (k == "VICTORY_TEX_RESIDENCY_HEADROOM_MB").then_some(128));
+            let capped = Settings::read(mode, |k| (k == "VICTORY_TEX_RESIDENCY_MAX_MB").then_some(3072));
+            assert_eq!(residency_target(6144 * MIB, &automatic, 512 * MIB), (6144 - 700) * MIB);
+            assert_eq!(residency_target(4096 * MIB, &manual, 512 * MIB), (4096 - 128) * MIB);
+            assert_eq!(residency_target(4096 * MIB, &capped, 512 * MIB), 3072 * MIB);
+        }
     }
 
     #[test]

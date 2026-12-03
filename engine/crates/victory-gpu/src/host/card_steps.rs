@@ -527,6 +527,19 @@ const BEHIND_PLACED: &str = "a copy at its place in a list writes what it reads,
 /// may do this way (each place read once, however many fills take it).
 const BETWEEN: u64 = 4 << 20;
 
+fn small_copy_scratch() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_SMALL_COPY_SCRATCH").as_deref() == Ok("1"))
+}
+
+fn scratch_capacity(end: u64, has_slots: bool) -> u64 {
+    debug_assert!(end <= BETWEEN);
+    if has_slots || !small_copy_scratch() { BETWEEN } else { end.max(64 << 10).next_power_of_two() }
+}
+
+// Difference from allocating BETWEEN for every live Own; not DXGI residency.
+static SCRATCH_SAVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// The most steps of a submission done this way.
 const MOST: usize = 12288;
 
@@ -1384,10 +1397,11 @@ fn record(
     }
 }
 
-/// The list in front of a submission's, and its buffer ([`BETWEEN`] bytes).
+/// A host command list and its scratch buffer. Only unpublished copies can use a short buffer.
 struct Own {
     list: HostList,
     between: ID3D12Resource,
+    capacity: u64,
     /// What the buffer between held, read back ([`late`]).
     back: Option<ID3D12Resource>,
 }
@@ -1396,6 +1410,14 @@ struct Own {
 // thread at a time (the submitting one until it is sent, then the one that
 // lands it, then nobody until it is taken out of `POOL`).
 unsafe impl Send for Own {}
+
+impl Drop for Own {
+    fn drop(&mut self) {
+        if self.capacity < BETWEEN {
+            SCRATCH_SAVED.fetch_sub(BETWEEN - self.capacity, Ordering::Relaxed);
+        }
+    }
+}
 
 /// Those that have landed: closed, their steps dropped.
 static POOL: Mutex<Vec<Own>> = Mutex::new(Vec::new());
@@ -2176,7 +2198,8 @@ impl Host {
             end = (end + len).next_multiple_of(256);
         }
         spent.next("steps on the card: the list");
-        let Some(own) = self.own_list() else {
+        let has_slots = read_at.iter().any(|place| place.slot);
+        let Some(own) = self.own_list(scratch_capacity(end, has_slots)) else {
             return Err("no host list or buffer for it");
         };
         // First every refresh, then the writes: the bytes compared with are
@@ -2296,7 +2319,7 @@ impl Host {
         if let Some(back) = own.back.as_ref().filter(|_| late::on() && end > 0) {
             // (The buffer between is readable as constants and as a copy
             // source after the last level.)
-            // SAFETY: an open list; both buffers live and `BETWEEN` long.
+            // SAFETY: an open list; both buffers live and at least `end` bytes long.
             { let _m = crate::marks::copy(&*own.list.list, "ours: card steps, back"); unsafe { own.list.list.CopyBufferRegion(back, 0, &own.between, 0, end) }; }
             let mut seen: HashMap<(usize, usize), ()> = HashMap::default();
             for op in ops.iter().filter(|op| !matches!(op.to, To::Copy(..))) {
@@ -2402,18 +2425,45 @@ impl Host {
     }
 
     /// A list of ours open for recording, and its buffer.
-    fn own_list(&self) -> Option<Own> {
-        let pooled = POOL.lock().unwrap_or_else(|e| e.into_inner()).pop();
-        if let Some(own) = pooled {
-            own.list.reset();
+    fn own_list(&self, need: u64) -> Option<Own> {
+        let pooled = {
+            let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
+            match pool.iter().rposition(|o| o.capacity >= need) {
+                Some(i) => Some(pool.swap_remove(i)),
+                None => pool.pop(),
+            }
+        };
+        if let Some(mut own) = pooled {
+            if own.capacity < need {
+                // It has landed and no descriptor could have referenced a short buffer.
+                // Keep the previous pair intact if either allocation fails.
+                let replacement = self.card_step_buffers(need);
+                let Some((between, back)) = replacement else {
+                    POOL.lock().unwrap_or_else(|e| e.into_inner()).push(own);
+                    return None;
+                };
+                own.list.reset();
+                SCRATCH_SAVED.fetch_sub(need - own.capacity, Ordering::Relaxed);
+                own.between = between;
+                own.back = back;
+                own.capacity = need;
+            } else {
+                own.list.reset();
+            }
             return Some(own);
         }
-        let between = self.uav_buffer(BETWEEN)?;
+        let (between, back) = self.card_step_buffers(need)?;
+        let list = self.new_list().ok()?;
+        SCRATCH_SAVED.fetch_add(BETWEEN - need, Ordering::Relaxed);
+        Some(Own { list, between, back, capacity: need })
+    }
+
+    fn card_step_buffers(&self, need: u64) -> Option<(ID3D12Resource, Option<ID3D12Resource>)> {
+        let between = self.uav_buffer(need)?;
         name(&between, || "copies of title memory on the card".into());
         crate::cardledger::retag(&between, crate::cardledger::Kind::Scratch);
-        let list = self.new_list().ok()?;
-        let back = if late::on() { self.read_back_buffer(BETWEEN) } else { None };
-        Some(Own { list, between, back })
+        let back = if late::on() { Some(self.read_back_buffer(need)?) } else { None };
+        Some((between, back))
     }
 }
 
@@ -2464,6 +2514,10 @@ pub(super) fn log(frames: f64) {
         tracing::info!("submissions refused for the card's steps, per frame: {}", all.join("; "));
     }
     let d: Vec<f64> = DONE.iter().map(|d| d.swap(0, Ordering::Relaxed) as f64 / frames).collect();
+    if small_copy_scratch() {
+        tracing::info!("copy-only scratch: {} KiB less requested than fixed 4 MiB buffers",
+            SCRATCH_SAVED.load(Ordering::Relaxed) / 1024);
+    }
     tracing::info!(
         "steps done on the card instead of waiting for flights, per frame (VICTORY_CARD_STEPS={}): {:.2} fills, {:.2} buffer \
          copies, {:.1} KB in {:.1} copies into the buffer between (VICTORY_CARD_STEPS_JOIN={}); {:.2} submissions refused \
@@ -3179,6 +3233,65 @@ mod tests {
         assert!(holder(&active, start + 1024, start + 1088).is_ok());
     }
 
+    #[test]
+    #[ignore = "real GPU and isolated pool; run with small copy scratch off and on"]
+    fn copy_scratch_capacity_follows_only_unpublished_copies() {
+        let host = host().expect("hardware adapter required");
+        let active = small_copy_scratch();
+        assert!(POOL.lock().unwrap().is_empty());
+        let (input, data) = host.shared_buffer(65536).unwrap();
+        let (out, mapped) = host.shared_buffer(65536).unwrap();
+        unsafe {
+            std::slice::from_raw_parts_mut(data.cast::<u32>(), 16).fill(0xbefa_2310);
+            std::slice::from_raw_parts_mut(mapped.cast::<u32>(), 16).fill(0xaabb_99ff);
+        }
+        let mut taken = Vec::new();
+        let mut total = 0;
+        for (i, (end, slots, small)) in [(65536u64, false, 65536), (65540, false, 131072), (4, true, BETWEEN)]
+            .into_iter().enumerate()
+        {
+            let own = host.own_list(scratch_capacity(end, slots)).unwrap();
+            let desc = unsafe { own.between.GetDesc() };
+            assert_eq!(desc.Width, if active { small } else { BETWEEN });
+            if let Some(back) = &own.back {
+                assert_eq!(unsafe { back.GetDesc() }.Width, desc.Width);
+            }
+            total += unsafe { host.device.GetResourceAllocationInfo(0, &[desc]) }.SizeInBytes;
+            let src = i as u64 * 8;
+            unsafe { data.cast::<u32>().add(i * 2).write(0xc0de_0000 + i as u32); }
+            record(Some(&[]), &own.list.list, &own.between, &[(&input, src, end - 4, 4)], &[(&out, src, end - 4, 4)]);
+            own.list.close();
+            host.execute_sync_internal(&own.list);
+            assert_eq!(unsafe { mapped.cast::<u32>().add(i * 2).read() }, 0xc0de_0000 + i as u32);
+            assert_eq!(unsafe { mapped.cast::<u32>().add(i * 2 + 1).read() }, 0xaabb_99ff);
+            taken.push(own);
+        }
+        let full = taken[2].between.as_raw();
+        let initial_saved = SCRATCH_SAVED.load(Ordering::Relaxed);
+        assert_eq!(initial_saved, if active { BETWEEN * 2 - 196608 } else { 0 });
+        eprintln!("small copy scratch={active}, allocation-info total={total}, nominal bytes saved={initial_saved}");
+        // Put the full descriptor-capable buffer below two short ones. Pick a
+        // fitting buffer without growing another, then grow both short ones.
+        let n = taken.len();
+        if active { taken.swap(0, n - 1); }
+        for own in taken {
+            Taken {
+                own, steps: Default::default(), copied: Vec::new(), _forwards: Vec::new(),
+                sent: Vec::new(), cpu: Vec::new(), put_off: Vec::new(), slots: None,
+            }.landed();
+        }
+        let held = host.own_list(BETWEEN).unwrap();
+        assert_eq!(held.between.as_raw(), full);
+        assert_eq!(SCRATCH_SAVED.load(Ordering::Relaxed), initial_saved);
+        let a = host.own_list(BETWEEN).unwrap();
+        let b = host.own_list(BETWEEN).unwrap();
+        assert_eq!(a.capacity, BETWEEN);
+        assert_eq!(b.capacity, BETWEEN);
+        assert_eq!(SCRATCH_SAVED.load(Ordering::Relaxed), 0);
+        for own in [held, a, b] { own.list.close(); }
+        assert_eq!(host.log_messages(), None);
+    }
+
     /// Reads are all before writes, between two buffers and within one, and
     /// the buffers are usable in the lists that follow in the same call.
     #[test]
@@ -3195,7 +3308,7 @@ mod tests {
             (*x, *y) = (i as u8 ^ (i >> 8) as u8, 0xee);
         }
         let was = a_bytes.to_vec();
-        let own = host.own_list().unwrap();
+        let own = host.own_list(BETWEEN).unwrap();
         // Within `a` (there and back), from `a` to `b`, and a read alone.
         record(
             Some(&[]),
@@ -3232,7 +3345,7 @@ mod tests {
         assert_eq!(a_bytes, &was[..]);
         // As the landing does: its next use records anew.
         POOL.lock().unwrap().push(own);
-        let own = host.own_list().unwrap();
+        let own = host.own_list(BETWEEN).unwrap();
         own.list.close();
     }
 
@@ -3353,6 +3466,11 @@ mod tests {
         assert_eq!(host.log_messages(), None);
         let done = DONE[1].load(Ordering::Relaxed) - before;
         eprintln!("{done} of 48 copies were done on the card, {} submissions waited", DONE[3].load(Ordering::Relaxed));
+        if small_copy_scratch() {
+            let saved = SCRATCH_SAVED.load(Ordering::Relaxed);
+            eprintln!("live card-copy scratch requested {saved} fewer bytes at settlement");
+            assert!(saved > 0, "the in-flight case must actually use a short buffer");
+        }
         eprintln!("settles for title memory under shader writes: {}", LATE_STATS[WHY_STALE].load(Ordering::Relaxed));
         assert!(done >= 20, "only {done} copies were done on the card");
     }
@@ -3500,7 +3618,7 @@ void main() {
         }
         writer.close();
 
-        let own = host.own_list().unwrap();
+        let own = host.own_list(BETWEEN).unwrap();
         // Level 0: fill slot 0 (`+0`) from `+0x10`, and copy `+0x200 -> +0x50` in `uav_buf`.
         record(
             Some(&[]),
@@ -3799,7 +3917,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
         }
         writer.close();
 
-        let own = host.own_list().unwrap();
+        let own = host.own_list(BETWEEN).unwrap();
         // Level 0 touches only `src_l0`/`dst_l0`, passing `src_l1`/`dst_l1` as later-level targets.
         record(
             Some(&[&src_l1, &dst_l1]),

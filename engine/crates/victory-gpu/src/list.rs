@@ -461,7 +461,13 @@ fn fresh_list() -> Option<crate::host::HostList> {
     };
     match idle {
         Some(Idle(list, _, _)) => Some(list),
-        None => crate::host::host().and_then(|h| h.new_list().ok()),
+        None => crate::host::host().and_then(|h| match h.new_list() {
+            Ok(list) => Some(list),
+            Err(e) => {
+                tracing::warn!(error = %e, "no host command list");
+                None
+            }
+        }),
     }
 }
 
@@ -471,48 +477,48 @@ fn fresh_list() -> Option<crate::host::HostList> {
 /// kept for [`fresh_list`].
 #[cfg(windows)]
 pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
-    if !pools() {
-        for &i in ran {
-            if let Some(item) = lists.get(i) {
-                item.host.recycle_read_backs();
-            }
-        }
-        return;
-    }
     for (i, Detached { host, _uploads, _state }) in lists.into_iter().enumerate() {
-        // The descriptor slots and the upload memory its commands named.
         drop(_state);
         drop(_uploads);
-        if !ran.contains(&i) {
-            continue;
+        if ran.contains(&i) {
+            return_idle_host(host);
         }
-        if IDLE.lock().unwrap_or_else(|e| e.into_inner()).0.len() >= IDLE_MOST.0 {
-            // Its submission has run: its prelude and read-backs serve another list.
-            host.give_prelude();
-            host.recycle_read_backs();
-            continue;
-        }
-        // As the title's reset does: what the list kept for its commands
-        // goes, its allocators stay.
-        host.reset();
-        let bytes = host.scratch_kept();
-        let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
-        if idle.0.len() < IDLE_MOST.0 && idle.1 + bytes <= IDLE_MOST.1 {
-            let now = crate::host::now_ms();
-            idle.0.push(Idle(host, bytes, now));
-            idle.1 += bytes;
-            // With `VICTORY_ALLOCATOR_TRIM=1` (memory stack by skornuta,
-            // skornuta/victory-memory-stack 57fb136, GPL-3.0): lists the
-            // frames did not need for that long are destroyed, with their
-            // allocators. Their submissions have run, as every idle list's.
-            if let Some(secs) = idle_trim() {
-                let n = stale(idle.0.iter().map(|i| i.2), now, secs * 1000);
-                let gone: Vec<Idle> = idle.0.drain(..n).collect();
-                idle.1 -= gone.iter().map(|i| i.1).sum::<u64>();
-                TRIMMED_LISTS.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
-                drop(idle);
-                drop(gone);
-            }
+    }
+}
+
+/// A completed host list, or an unsubmitted backing list, may reuse its allocator.
+#[cfg(windows)]
+fn return_idle_host(host: crate::host::HostList) {
+    if !pools() {
+        host.recycle_read_backs();
+        return;
+    }
+    if IDLE.lock().unwrap_or_else(|e| e.into_inner()).0.len() >= IDLE_MOST.0 {
+        // Its submission has run: its prelude and read-backs serve another list.
+        host.give_prelude();
+        host.recycle_read_backs();
+        return;
+    }
+    // As the title's reset does: what the list kept for its commands
+    // goes, its allocators stay.
+    host.reset();
+    let bytes = host.scratch_kept();
+    let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+    if idle.0.len() < IDLE_MOST.0 && idle.1 + bytes <= IDLE_MOST.1 {
+        let now = crate::host::now_ms();
+        idle.0.push(Idle(host, bytes, now));
+        idle.1 += bytes;
+        // With `VICTORY_ALLOCATOR_TRIM=1` (memory stack by skornuta,
+        // skornuta/victory-memory-stack 57fb136, GPL-3.0): lists the
+        // frames did not need for that long are destroyed, with their
+        // allocators. Their submissions have run, as every idle list's.
+        if let Some(secs) = idle_trim() {
+            let n = stale(idle.0.iter().map(|i| i.2), now, secs * 1000);
+            let gone: Vec<Idle> = idle.0.drain(..n).collect();
+            idle.1 -= gone.iter().map(|i| i.1).sum::<u64>();
+            TRIMMED_LISTS.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+            drop(idle);
+            drop(gone);
         }
     }
 }
@@ -613,6 +619,11 @@ type ListMap<T> = std::collections::HashMap<
 /// the second naming is dropped (logged once).
 #[cfg(windows)]
 pub(crate) fn detach_parts(lists: &[This]) -> Parts {
+    detach_parts_with(lists, false)
+}
+
+#[cfg(windows)]
+pub(super) fn detach_parts_with(lists: &[This], return_shell: bool) -> Parts {
     let mut parts: Parts = vec![(Vec::new(), Vec::new(), Vec::new())];
     // The lists taken: where its one host list is (entry, place), or none
     // for a list of several parts.
@@ -634,7 +645,7 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
             }
             continue;
         }
-        let spare = if lazy() {
+        let spare = if return_shell || lazy() {
             None
         } else {
             let Some(fresh) = fresh_list() else {
@@ -703,6 +714,11 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
 /// its next reset: what was taken, and which of them run in what order.
 #[cfg(windows)]
 pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {
+    detach_with(lists, false)
+}
+
+#[cfg(windows)]
+pub(super) fn detach_with(lists: &[This], return_shell: bool) -> (Vec<Detached>, Vec<usize>) {
     let mut taken: Vec<(This, Detached)> = Vec::new();
     let mut at: ListMap<usize> = ListMap::with_capacity_and_hasher(lists.len(), Default::default());
     let mut order = Vec::new();
@@ -714,7 +730,7 @@ pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {
             order.push(i);
             continue;
         }
-        let spare = if lazy() {
+        let spare = if return_shell || lazy() {
             None
         } else {
             let Some(fresh) = fresh_list() else {
@@ -855,13 +871,7 @@ fn boxed(kind: u32, pipeline: This, thin: bool) -> Box<List> {
         uploads: Default::default(),
         closed: AtomicBool::new(false),
         #[cfg(windows)]
-        host: crate::host::host().filter(|_| !thin).and_then(|h| match h.new_list() {
-            Ok(list) => Some(list),
-            Err(e) => {
-                tracing::warn!(error = %e, "no host command list");
-                None
-            }
-        }),
+        host: (!thin).then(fresh_list).flatten(),
         #[cfg(windows)]
         state: {
             let mut state = crate::draw::State::default();
@@ -2245,6 +2255,13 @@ extern "system" fn copy_texture_region_x(
     copy_texture_region(this, dst, x, y, z, src, source_box);
 }
 
+#[cfg(windows)]
+fn resolve_extent(width: u64, height: u32, levels: u16, subresource: u32) -> (u64, u32) {
+    // Mip varies fastest in a D3D12 subresource index, before array slice and plane.
+    let mip = subresource % u32::from(levels.max(1));
+    (width.checked_shr(mip).unwrap_or(0).max(1), height.checked_shr(mip).unwrap_or(0).max(1))
+}
+
 extern "system" fn resolve(
     this: This,
     dst: This,
@@ -2288,7 +2305,9 @@ extern "system" fn resolve(
         unsafe {
             let (a, b) = (to.GetDesc(), from.GetDesc());
             let format = if crate::resource::stands_in(dst) { a.Format } else { DXGI_FORMAT(format as i32) };
-            if (a.Width, a.Height) == (b.Width, b.Height) {
+            let dst_size = resolve_extent(a.Width, a.Height, a.MipLevels, dst_sub);
+            let src_size = resolve_extent(b.Width, b.Height, b.MipLevels, src_sub);
+            if dst_size == src_size {
                 list.list
                     .ResolveSubresource(to, dst_sub, from, src_sub, format);
             } else if let Ok(list1) = list.list.cast::<ID3D12GraphicsCommandList1>() {
@@ -2296,8 +2315,8 @@ extern "system" fn resolve(
                 let rect = RECT {
                     left: 0,
                     top: 0,
-                    right: a.Width.min(b.Width) as i32,
-                    bottom: a.Height.min(b.Height) as i32,
+                    right: dst_size.0.min(src_size.0) as i32,
+                    bottom: dst_size.1.min(src_size.1) as i32,
                 };
                 list1.ResolveSubresourceRegion(
                     to,
@@ -4556,6 +4575,19 @@ mod tests {
     /// One call's unordered access barriers fold into one on every
     /// resource after a write, and go when nothing wrote; others stay in
     /// order.
+    #[cfg(windows)]
+    #[test]
+    fn resolve_extents_use_the_selected_mip_of_each_resource() {
+        // Same base size, but the destination is array slice 5, mip 2.
+        let src = resolve_extent(19, 7, 1, 0);
+        let dst = resolve_extent(19, 7, 5, 5 * 5 + 2);
+        assert_eq!((src, dst), ((19, 7), (4, 1)));
+        // A different base size can still describe a matching subresource.
+        assert_eq!(dst, resolve_extent(4, 1, 1, 3));
+        assert_eq!(resolve_extent(19, 7, 5, 5 * 6), src);
+        assert_eq!(resolve_extent(19, 7, 5, 4), (1, 1));
+    }
+
     #[test]
     fn uav_barriers_fold() {
         let on = |r: usize| Barrier { first: r as This, ..UAV_BARRIER };

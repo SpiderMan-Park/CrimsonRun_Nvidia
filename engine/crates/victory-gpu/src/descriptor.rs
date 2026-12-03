@@ -718,13 +718,7 @@ pub(crate) fn sync_heaps() {
             let began = std::time::Instant::now();
             let taken = written.take(start as usize, end as usize);
             spent[0] += since(began);
-            for (range_from, range_end) in taken {
-                let mut page = range_from & !(crate::watch::PAGE - 1);
-                while page < range_end {
-                    parts.push((page.max(range_from), (page + crate::watch::PAGE).min(range_end)));
-                    page += crate::watch::PAGE;
-                }
-            }
+            parts = sync_record_parts(taken, start as usize, step, heap.desc.count);
         }
         // The hooks' runs are short: more of them a job.
         let pages_a_job = if hooked { pages_a_job.max(parts.len() / 48) } else { pages_a_job };
@@ -746,19 +740,18 @@ pub(crate) fn sync_heaps() {
             let mut bits: Vec<u64> = Vec::new();
             for &(from, to) in parts.chunks(pages_a_job).nth(n).unwrap_or_default() {
                 let slots = changed_slots(from, to, start as usize, step, mirrored_count);
-                // A record that straddles the range's ends is left
-                // to the range that holds its first byte.
-                let first = ((from - start as usize) as u64).div_ceil(step).max(slots.start);
-                let lead = (start + first * step) as usize;
+                if slots.is_empty() { continue; }
+                let first = slots.start;
+                let count = slots.end - first;
+                let to = (start + slots.end * step) as usize;
                 let records: &[u8] = if in_place {
                     // Read where they are, each record once, and compared
                     // as it is read (`host::Copied::changes_in_place`).
-                    let count = (to.saturating_sub(lead) as u64 / step).min(slots.end.saturating_sub(first));
                     changed.clear();
                     // SAFETY: as below; title memory is read by a copy that
                     // fails where a page is not there.
                     let whole =
-                        unsafe { copied.changes_in_place(first as u32, lead as *const u8, count as usize, &mut bits, &mut changed) };
+                        unsafe { copied.changes_in_place(first as u32, from as *const u8, count as usize, &mut bits, &mut changed) };
                     out.pages += 1;
                     out.views += u64::from(crate::watch::guarded(from, to));
                     out.bytes += (to - from) as u64;
@@ -784,18 +777,14 @@ pub(crate) fn sync_heaps() {
                         out.views += u64::from(crate::watch::guarded(from, to));
                     }
                     out.bytes += (to - from) as u64;
-                    let Some(records) = page_bytes.get(lead.wrapping_sub(from)..) else {
-                        continue;
-                    };
-                    let count = (records.len() as u64 / step).min(slots.end.saturating_sub(first));
                     out.looked += count;
                     // Only the records that are not the ones last seen
                     // there (`host::Copied::changes`).
                     changed.clear();
                     // SAFETY: the parts are ranges of the heap apart from one
                     // another, and only records that lie whole in one are its.
-                    unsafe { copied.changes(first as u32, &records[..(count * step) as usize], &mut changed) };
-                    records
+                    unsafe { copied.changes(first as u32, &page_bytes, &mut changed) };
+                    &page_bytes
                 };
                 for &index in &changed {
                     let at = (u64::from(index) - first) as usize * step as usize;
@@ -1071,6 +1060,31 @@ fn changed_slots(
     let first = from / step;
     let last = to.div_ceil(step).min(u64::from(mirrored_count));
     first.min(last)..last
+}
+
+/// Give each touched record to exactly one worker. Keep page-sized batches, but
+/// isolate a record spanning two pages so a failed read cannot hide its neighbors.
+#[cfg(windows)]
+fn sync_record_parts(mut taken: Vec<(usize, usize)>, start: usize, step: u64, count: u32) -> Vec<(usize, usize)> {
+    if !taken.is_sorted_by_key(|part| part.0) {
+        taken.sort_unstable();
+    }
+    let mut parts = Vec::new();
+    let mut next = 0;
+    for (from, to) in taken {
+        if from >= to { continue; }
+        let slots = changed_slots(from, to, start, step, count);
+        let mut index = slots.start.max(next);
+        while index < slots.end {
+            let at = start + (index * step) as usize;
+            let left = crate::watch::PAGE - at % crate::watch::PAGE;
+            let n = (left as u64 / step).max(1).min(slots.end - index);
+            parts.push((at, at + (n * step) as usize));
+            index += n;
+        }
+        next = next.max(slots.end);
+    }
+    parts
 }
 
 /// The title's view heap that shaders of a list without one get their views
@@ -3508,6 +3522,58 @@ mod tests {
     /// The per-thread copies of the shapes of placed views answer as the
     /// shared table does, for more shapes than they hold (their slots taken
     /// over by others and filled again), the second time round too.
+    #[cfg(windows)]
+    #[test]
+    fn dirty_parts_cover_only_touched_records_once() {
+        let page = crate::watch::PAGE;
+        for step in [16usize, 32] {
+            for offset in [0usize, 1, 8, step - 1] {
+                let start = page - offset;
+                let count = page / step + 3;
+                let end = start + count * step;
+                let dirty = vec![(end - 1, end + 1), (start + 1, start + 2),
+                                 (start + 5, start + 8), (2 * page - 1, 2 * page + 1)];
+                let expected: Vec<_> = (0..count).filter(|i| dirty.iter().any(|&(a, b)|
+                    a < start + (i + 1) * step && start + i * step < b)).collect();
+                let mut seen = Vec::new();
+                for (a, b) in sync_record_parts(dirty, start, step as u64, count as u32) {
+                    assert_eq!(((a - start) % step, (b - start) % step), (0, 0));
+                    assert!(a / page == (b - 1) / page || b - a == step);
+                    seen.extend((a - start) / step..(b - start) / step);
+                }
+                assert_eq!(seen, expected);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires D3D12 and an isolated descriptor sync pass"]
+    fn dirty_sampler_across_two_watch_pages_is_mirrored() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        let page = crate::watch::PAGE;
+        let mem = unsafe { VirtualAlloc(std::ptr::null(), 2 * page, MEM_RESERVE | MEM_COMMIT | 0x20_0000, PAGE_READWRITE) };
+        assert!(!mem.is_null());
+        let at = unsafe { mem.cast::<u8>().add(page - 8) };
+        let mut h = std::ptr::null();
+        let desc = HeapDesc { kind: SAMPLERS, count: 2, flags: SHADER_VISIBLE, nodes: 1 };
+        assert_eq!(create(desc, Placement { address: at as u64, size: 32 }, &mut h), S_OK);
+        let host = heap(h).host().expect("hardware descriptor heap required");
+        let mut source = [0u64; 2];
+        let sampler = [21, 3, 3, 3, 0, 1, 0, 0, 0, 0, 0, 0x7f7f_ffff, 0];
+        create_sampler(std::ptr::null(), &sampler, source.as_mut_ptr() as u64);
+        // The record has eight bytes on each side of the watch-page boundary.
+        unsafe { std::ptr::copy_nonoverlapping(source.as_ptr().cast::<u8>(), at, 16) };
+        assert!(!host.made(0));
+        sync_heaps();
+        let made = (host.made(0), host.made(1));
+        slot::<extern "system" fn(This) -> u32>(h, 0x10)(h);
+        unsafe { VirtualFree(mem, 0, MEM_RELEASE) };
+        assert_eq!(made, (true, false));
+    }
+
     #[test]
     fn cached_shapes_answer_as_the_table_does() {
         let shape = |n: u32| -> Shape {

@@ -2,7 +2,39 @@
   "fox": {
     "source": "https://git.gtahub.st/github/readmet3xt-lab--foxhound",
     "head": "4114bdccdae9b98bcd95d991dd0c193a959fd694",
-    "snapshot": "https://git.gtahub.st/github/readmet3xt-lab--foxhound/src/commit/4114bdccdae9b98bcd95d991dd0c193a959fd694"
+    "snapshot": "https://git.gtahub.st/github/readmet3xt-lab--foxhound/src/commit/4114bdccdae9b98bcd95d991dd0c193a959fd694",
+    "patches": [
+      {
+        "revision": "a1653adc26a9291999566a970fcffed7dd4e3d16",
+        "source": "https://git.gtahub.st/github/readmet3xt-lab--foxhound/pulls/504",
+        "author": "Tristan1019-user",
+        "change": "Sync whole descriptors across dirty pages"
+      },
+      {
+        "revision": "196f115a11e52257c6762e91e49bd9dc4c744a8b",
+        "source": "https://git.gtahub.st/github/readmet3xt-lab--foxhound/pulls/508",
+        "author": "Tristan1019-user",
+        "change": "Resolve rectangles in the selected mip level"
+      },
+      {
+        "revision": "8349d8fa1bc810dc4e2bc06f8c0232d8ffdeb78b",
+        "source": "https://git.gtahub.st/github/readmet3xt-lab--foxhound/pulls/503",
+        "author": "Tristan1019-user",
+        "change": "Size private scratch for copy-only lists"
+      },
+      {
+        "revision": "125b8be8f190cda60362552d5bcb1bcec30c8834",
+        "source": "https://git.gtahub.st/github/readmet3xt-lab--foxhound/pulls/505",
+        "author": "Tristan1019-user",
+        "change": "Scale FP32 subnormal divisors in the NVIDIA fast path"
+      },
+      {
+        "revision": "e10d6b45852b3cf0d9431c6295160a45e1c651f4",
+        "source": "https://git.gtahub.st/github/readmet3xt-lab--foxhound/commit/e10d6b45852b3cf0d9431c6295160a45e1c651f4",
+        "change": "Inspect a texture queue snapshot outside the live lock",
+        "author": "readmet3xt-lab"
+      }
+    ]
   },
   "victory": {
     "source": "https://git.gtahub.st/github/trustno1-coder--VIctory-NVIDIA",
@@ -12,11 +44,83 @@
   "leonida": {
     "source": "https://git.gtahub.st/github/ubiquitarianism--leonida",
     "head": "40ac04183322840c953fc120eb9bcba9b6cfb7f5",
-    "snapshot": "https://git.gtahub.st/github/ubiquitarianism--leonida/src/commit/40ac04183322840c953fc120eb9bcba9b6cfb7f5"
+    "snapshot": "https://git.gtahub.st/github/ubiquitarianism--leonida/src/commit/40ac04183322840c953fc120eb9bcba9b6cfb7f5",
+    "patches": [
+      {
+        "revision": "6641b9945c3e55dada65f684b7fb256fc6a78c97",
+        "source": "https://git.gtahub.st/github/ubiquitarianism--leonida/commit/6641b9945c3e55dada65f684b7fb256fc6a78c97",
+        "author": "KelboLive",
+        "change": "Encode duplicate PSV0 semantic names per element"
+      },
+      {
+        "revision": "0f19a08194f3322c10a2310ce2d3e04b5db1ac3d",
+        "source": "https://git.gtahub.st/github/ubiquitarianism--leonida/commit/0f19a08194f3322c10a2310ce2d3e04b5db1ac3d",
+        "author": "Kal0s-design",
+        "change": "Count readable texture regions between unmapped ends"
+      },
+      {
+        "revision": "ab3bf6eceeb3f87807f71a0fd42872d503a0a208",
+        "source": "https://git.gtahub.st/github/ubiquitarianism--leonida/commit/ab3bf6eceeb3f87807f71a0fd42872d503a0a208",
+        "author": "ubiquitarianism",
+        "change": "Pace rendering and use measured game and camera steps"
+      }
+    ]
   },
   "darner": {
     "source": "https://github.com/tyr0nsur/Darner",
     "head": "321e1ad39f8e98d4f2d23a5dac9e795c4966ea2b",
-    "snapshot": "https://github.com/tyr0nsur/Darner/tree/321e1ad39f8e98d4f2d23a5dac9e795c4966ea2b"
+    "snapshot": "https://github.com/tyr0nsur/Darner/tree/321e1ad39f8e98d4f2d23a5dac9e795c4966ea2b",
+    "patches": [
+      {
+        "revision": "b0103238ee48ba1e481314057a69b4b3d53fd195",
+        "source": "https://git.gtahub.st/github/codefloe.com--TrustNo1--Darner/commit/b0103238ee48ba1e481314057a69b4b3d53fd195",
+        "author": "trustno1-coder",
+        "change": "Bound each placement against physical and commit headroom"
+      },
+      {
+        "revision": "68485a02c079640c0e132e3c9f8d0ea5a2e3b1fc",
+        "source": "https://git.gtahub.st/github/codefloe.com--TrustNo1--Darner/commit/68485a02c079640c0e132e3c9f8d0ea5a2e3b1fc",
+        "author": "trustno1-coder",
+        "change": "Publish a texture only after its copy fence completes"
+      },
+      {
+        "revision": "aa2bd4b6a552a406f61408efceb4b4b0afaaf218",
+        "source": "https://git.gtahub.st/github/codefloe.com--TrustNo1--Darner/commit/aa2bd4b6a552a406f61408efceb4b4b0afaaf218",
+        "author": "DonatelloCANNCAN",
+        "change": "Top up existing small-card texture headroom to 512 MiB without double reserving"
+      },
+      {
+        "revision": "c53423e99f626208525d9b9ac4a0856c9ec1d0ed",
+        "source": "https://git.gtahub.st/github/codefloe.com--TrustNo1--Darner/commit/c53423e99f626208525d9b9ac4a0856c9ec1d0ed",
+        "author": "trustno1-coder",
+        "change": "Claim texture uploads and descriptor heaps in submission order"
+      }
+    ]
+  },
+  "oceandrive": {
+    "source": "https://git.gtahub.st/github/oceanport.site--SpaYco--OceanDrive",
+    "head": "c6a38bfb5d34d187515c86b62be3ad53435be7fd",
+    "snapshot": "https://git.gtahub.st/github/oceanport.site--SpaYco--OceanDrive/commit/c6a38bfb5d34d187515c86b62be3ad53435be7fd",
+    "patches": [
+      {
+        "revision": "c6a38bfb5d34d187515c86b62be3ad53435be7fd",
+        "source": "https://git.gtahub.st/github/oceanport.site--SpaYco--OceanDrive/commit/c6a38bfb5d34d187515c86b62be3ad53435be7fd",
+        "author": "SpaYco",
+        "change": "Account for the decoder workspace throughout DirectStorage reads"
+      }
+    ]
+  },
+  "minivi": {
+    "source": "https://git.gtahub.st/github/Androtim--MiniVI",
+    "head": "d18d629106df1665740180571e7b8146d6787efc",
+    "snapshot": "https://git.gtahub.st/github/Androtim--MiniVI/commit/d18d629106df1665740180571e7b8146d6787efc",
+    "patches": [
+      {
+        "revision": "d18d629106df1665740180571e7b8146d6787efc",
+        "source": "https://git.gtahub.st/github/Androtim--MiniVI/commit/d18d629106df1665740180571e7b8146d6787efc",
+        "author": "Androtim",
+        "change": "Recycle detached thin lists and cap idle host lists"
+      }
+    ]
   }
 }

@@ -738,53 +738,31 @@ pub fn run(
             }
         }
     }
-    // The frame rate. VICTORY_FRAME_INTERVAL_MS, or else
-    // VICTORY_FRAME_INTERVAL_US (the launcher's no-cap default of 1000):
-    // our frame clock ticks at that interval (victory-gpu), and the title
-    // is given the matching rate in place of its setting's 30
-    // (VICTORY_TITLE_FPS overrides it; `off` leaves the title alone).
-    // The US switch used to move only our clock. The title then kept its
-    // 30, and a frame that ran past 33.3 ms waited for the next tick of
-    // that clock: the present locked at 66.7 ms while the frame was ~30 ms
-    // of work.
+    // Install the title's rate, measured simulation floor and single deadline
+    // wait together before any guest thread starts. A different image uses
+    // its own interval and original clocks.
     #[cfg(windows)]
     if execute {
-        use victory_loader::frame_rate::{
-            Patched, SITES, apply, asked_interval_ms, asked_interval_us, title_interval_us, title_rate,
-        };
-        let coupled = asked_interval_ms();
-        let clock = coupled
-            .map(|ms| (ms, "VICTORY_FRAME_INTERVAL_MS"))
-            .or_else(|| asked_interval_us().map(|us| (us as f64 / 1000.0, "VICTORY_FRAME_INTERVAL_US")));
-        if let Some((ms, from)) = clock {
+        use victory_loader::frame_rate::{apply_timing, asked_interval_ms, asked_interval_us, title_rate};
+        let clock = asked_interval_ms().or_else(|| asked_interval_us().map(|us| us as f64 / 1000.0));
+        if let Some(ms) = clock {
             let asked = std::env::var("VICTORY_TITLE_FPS").ok();
             if let Some(rate) = title_rate(ms, asked.as_deref()) {
                 let size = image.info().size_of_image as usize;
-                // SAFETY: the image stays mapped and nothing of it has run yet.
-                let done = unsafe { apply(image.base(), size, rate, &SITES) };
-                if done.iter().all(|&status| status == Patched::Done) {
-                    println!("frame rate: our clock {ms} ms ({from}); the title's rate {rate} ({} reads patched; it asks for {} us at 60 Hz)", done.len(), title_interval_us(rate, false));
-                    if std::env::var("VICTORY_SIM_MAX_STEP_MS").as_deref() == Ok("100") {
-                        // SAFETY: the image is still mapped and no guest thread has run.
-                        if unsafe { victory_loader::frame_rate::allow_long_frames(image.base(), size) } {
-                            println!("Crimson long frame ceiling: 100 ms (both loads verified)");
-                        } else {
-                            eprintln!("Crimson long frame ceiling unchanged: different title build");
-                        }
-                    }
+                let long = std::env::var("VICTORY_SIM_MAX_STEP_MS").as_deref() == Ok("100");
+                // SAFETY: the entire mapped image is stable and no guest code has run.
+                if unsafe { apply_timing(image.base(), size, hash.as_str(), rate, long) } {
+                    println!("frame rate: runtime interval {ms} ms, title rate {rate}, measured game and camera steps, {} ms ceiling",
+                        if long { 100.0 } else { 1000.0 / 15.0 });
                 } else {
-                    if coupled.is_some() {
-                        victory_hle::decline_coupled_interval();
-                    }
-                    eprintln!("frame rate: could not patch all title-rate sites for {from}={ms} ms");
+                    victory_hle::decline_coupled_interval();
+                    eprintln!("frame rate: timing verification failed; using the title's original timing");
                 }
             } else if asked.as_deref().is_some_and(|spec| spec.trim() == "off") {
-                println!("frame rate: our clock {ms} ms ({from}); the title's own rate left as it is");
+                println!("frame rate: our clock {ms} ms; the title's own rate left as it is");
             } else {
-                if coupled.is_some() {
-                    victory_hle::decline_coupled_interval();
-                }
-                eprintln!("frame rate: invalid VICTORY_TITLE_FPS with {from}={ms} ms");
+                victory_hle::decline_coupled_interval();
+                eprintln!("frame rate: invalid VICTORY_TITLE_FPS for a {ms} ms interval");
             }
         }
     }

@@ -3817,7 +3817,19 @@ pub(crate) fn room_line(budget: u64) -> u64 {
     static FRAMEGEN_RESERVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let framegen_reserve = *FRAMEGEN_RESERVE
         .get_or_init(|| std::env::var_os("VICTORY_FRAMEGEN_ROOM_RESERVE").is_some());
-    room_line_for(budget, percent, framegen_reserve, crate::streamline::framegen_available())
+    let line = room_line_for(budget, percent, framegen_reserve, crate::streamline::framegen_available());
+    small_card_line(budget, line, crate::host::automatic_texture_headroom())
+}
+
+/// A small card's existing line already leaves some memory for the driver.
+/// Lower it only to cover missing headroom, with a 2 GiB floor on the added
+/// cap. An existing lower line still wins, including for tiny DXGI budgets.
+#[cfg(any(windows, test))]
+pub(crate) fn small_card_line(budget: u64, line: u64, headroom: u64) -> u64 {
+    if headroom == 0 || budget >= 7680 << 20 {
+        return line;
+    }
+    line.min(budget.saturating_sub(headroom).max((2048 << 20).min(budget)))
 }
 
 /// The line [`room`] weighs against for a budget of `budget` (the capped
@@ -10051,6 +10063,20 @@ float4 lit() : SV_Target { return 1.0; }
         // 6 GB: 90 % (768 MiB would be more than a tenth).
         assert_eq!(line_for(6_000 * MIB), 6_000 * MIB / 100 * 90);
         assert_eq!(line_for(0), 0);
+    }
+
+    #[test]
+    fn small_card_headroom_only_fills_the_gap_in_the_texture_line() {
+        const MIB: u64 = 1 << 20;
+        let automatic = |mb| small_card_line(mb * MIB, line_for(mb * MIB), 512 * MIB);
+        assert_eq!(automatic(6144), line_for(6144 * MIB));
+        assert_eq!(automatic(4096), (4096 - 512) * MIB);
+        assert_eq!(automatic(2300), 2048 * MIB);
+        assert_eq!(automatic(1536), line_for(1536 * MIB));
+        assert_eq!(automatic(0), 0);
+        assert_eq!(small_card_line(7680 * MIB, 7680 * MIB, 512 * MIB), 7680 * MIB);
+        let manual = room_line_for(4096 * MIB, Some(97), false, false);
+        assert_eq!(small_card_line(4096 * MIB, manual, 0), manual);
     }
 
     /// The bench's 16 GB card (budget 15,209 MB) on a 32 GB PC: the line, the

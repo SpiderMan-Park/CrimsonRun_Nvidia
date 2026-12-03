@@ -59,6 +59,9 @@ impl Plan {
         ];
         let (mut settings, _) = crate::play::settings(&args.play, &menu, None);
         let mut set = |k: &str, v: &str| { settings.insert(k.to_owned(), v.to_owned()); };
+        if self.fps == 0 {
+            set("VICTORY_FRAME_INTERVAL_MS", "0");
+        }
         // Keep stock UI and map textures (VIctory's quality rules).
         set("VICTORY_TEXTURE_QUALITY", match self.tier {
             Tier::Low => "half", Tier::Medium => "medium", Tier::High => "full",
@@ -266,6 +269,18 @@ mod tests {
         assert_eq!(settings["VICTORY_FRAME_INTERVAL_US"], "16667");
         assert!(!settings.contains_key("VICTORY_FRAMEGEN"));
     }
+    #[test]
+    fn launcher_caps_use_the_runtime_frame_clock() {
+        for (fps, us) in [(30, "33333"), (40, "25000"), (60, "16667")] {
+            let plan = Plan { fps, ..Plan::new(Tier::Low) };
+            let settings = plan.settings(false);
+            assert_eq!(settings["VICTORY_FRAME_INTERVAL_US"], us);
+            assert!(!settings.contains_key("VICTORY_FRAME_INTERVAL_MS"));
+        }
+        let plan = Plan { fps: 0, ..Plan::new(Tier::Low) };
+        assert_eq!(plan.settings(false)["VICTORY_FRAME_INTERVAL_MS"], "0");
+    }
+
     #[test]
     fn prewarm_never_loads_frame_generation() {
         let plan = Plan { frames: 2, ..Plan::new(Tier::Low) };

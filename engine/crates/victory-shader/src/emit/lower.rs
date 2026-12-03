@@ -10042,6 +10042,22 @@ impl<'a> Lower<'a> {
                 let k_up = self.s.m.f32(0x5F80_0000);
                 let k_dn = self.s.m.f32(0x1F80_0000);
                 let a_up = self.s.m.bin(c, Bin::Mul, a, k_up);
+                // FP32 input can flush before the multiply. For a subnormal,
+                // abs(a) * 2^64 is its integer significand times 2^-85.
+                let abs = self.s.m.bin(c, Bin::And, ai, kabs);
+                let min_normal = self.s.m.i32(0x0080_0000);
+                let tiny = self.s.m.cmp(c, pred::IULT, abs, min_normal);
+                let frac_mask = self.s.m.i32(0x007f_ffff);
+                let frac = self.s.m.bin(c, Bin::And, abs, frac_mask);
+                let sig = self.s.m.cast(c, Cast::UiToFp, frac, self.s.t.f32);
+                let unit = self.s.m.f32(0x1500_0000);
+                let mag = self.s.m.bin(c, Bin::Mul, sig, unit);
+                let mag = self.as_int(mag);
+                let sign_mask = self.s.m.i32(0x8000_0000);
+                let sign = self.s.m.bin(c, Bin::And, ai, sign_mask);
+                let bits = self.s.m.bin(c, Bin::Or, mag, sign);
+                let exact = self.as_float(bits);
+                let a_up = self.s.m.select(c, tiny, exact, a_up);
                 let a_dn = self.s.m.bin(c, Bin::Mul, a, k_dn);
                 let r = self.s.m.select(c, dn, a_dn, a);
                 let r = self.s.m.select(c, up, a_up, r);

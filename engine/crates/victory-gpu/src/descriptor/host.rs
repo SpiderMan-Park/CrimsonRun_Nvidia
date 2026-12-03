@@ -1733,6 +1733,100 @@ fn entry_census_kind(e: &Entry) -> Option<usize> {
     }
 }
 
+/// Copy queue entries under the lock, then scan them on the texture worker.
+fn queue_snapshot() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::switch::on("VICTORY_QUEUE_SNAPSHOT"))
+}
+
+#[derive(Default)]
+struct QueueSnapshot {
+    entries: Vec<Entry>,
+    held: FastMap<u32, u64>,
+    checked_again: Vec<usize>,
+}
+
+impl QueueSnapshot {
+    fn capture(&mut self, queue: &TextureQueue) {
+        self.entries.clone_from(&queue.entries);
+        self.held.clone_from(&queue.held);
+        self.checked_again.clear();
+    }
+
+    fn scan(&mut self, frame: u64, due: &mut Due, bench: bool, sampled: impl FnMut(u32) -> bool) -> [u64; CENSUS] {
+        scan_due(&self.entries, &self.held, frame, due, bench, sampled, |_, pos| {
+            self.checked_again.push(pos);
+            None
+        })
+    }
+
+    fn fill_checked(&self, queue: &TextureQueue, due: &mut Due) {
+        for &pos in &self.checked_again {
+            let (index, write, checked_pos) = &mut due.again[pos];
+            // The title may have replaced the slot, or a partial upload may have
+            // invalidated its fingerprint, since the queue was copied.
+            if queue.entry(*index).is_some_and(|e| e.write == *write && e.flags & FLAG_CHECKED != 0)
+                && let Some(&record) = queue.checked.get(index)
+            {
+                *checked_pos = due.checked.len() as u32;
+                due.checked.push(record);
+            }
+        }
+    }
+}
+
+fn scan_due(
+    entries: &[Entry], held: &FastMap<u32, u64>, frame: u64, due: &mut Due, bench: bool,
+    mut sampled_wake: impl FnMut(u32) -> bool, mut checked: impl FnMut(&Entry, usize) -> Option<Checked>,
+) -> [u64; CENSUS] {
+    let mut c = [entries.len() as u64, 0, 0, 0, 0, 0, 0, 0, 0];
+    for e in entries {
+        let mapped = e.flags & FLAG_MAPPED != 0;
+        let again = e.flags & FLAG_CHECKED != 0;
+        if mapped {
+            c[3] += 1;
+        } else if again {
+            c[5] += 1;
+        } else if e.looks > 0 {
+            c[2] += 1;
+        }
+        let waiting = e.due > frame && held.get(&e.index) == Some(&e.write);
+        let wake = waiting && sampled_wake(e.index);
+        if bench && waiting && !wake {
+            c[8] += 1;
+        }
+        if e.due <= frame || wake {
+            c[1] += 1;
+            if !again {
+                c[4] = c[4].max(frame.saturating_sub(e.written));
+            }
+            if bench {
+                count_late(&mut c, e);
+            }
+            if e.looks > 0 || mapped || e.flags & FLAG_SOON != 0 {
+                // (Only these can wait for a look again: `recheck`
+                // leaves a look, `partly` some bytes mapped; and slots
+                // given up as streamed out go first when they come back.)
+                let checked_pos = if again {
+                    if let Some(checked) = checked(e, due.again.len()) {
+                        let pos = due.checked.len() as u32;
+                        due.checked.push(checked);
+                        pos
+                    } else {
+                        NO_CHECKED
+                    }
+                } else {
+                    NO_CHECKED
+                };
+                due.again.push((e.index, e.write, checked_pos));
+            } else {
+                due.fresh.push((e.index, e.write));
+            }
+        }
+    }
+    c
+}
+
 /// The places of [`TextureQueue::census`]: the six of the frame line, then
 /// three for the benchmark record (`crate::bench`): `c[6]` due slots not
 /// uploaded since their last write (neither in part nor whole) whose memory
@@ -2184,62 +2278,12 @@ impl TextureQueue {
         frame: u64,
         due: &mut Due,
         bench: bool,
-        mut sampled_wake: impl FnMut(u32) -> bool,
+        sampled_wake: impl FnMut(u32) -> bool,
     ) -> [u64; CENSUS] {
         if let Some(buckets) = &self.due_buckets {
             return buckets.collect_due_and_census(frame, &self.checked, &self.held, due, bench, sampled_wake);
         }
-        let mut c = [self.entries.len() as u64, 0, 0, 0, 0, 0, 0, 0, 0];
-        // Held slots taken early for having been sampled lately: due, so
-        // not in c[8].
-        let mut woken = 0;
-        for e in &self.entries {
-            let mapped = e.flags & FLAG_MAPPED != 0;
-            let again = e.flags & FLAG_CHECKED != 0;
-            if mapped {
-                c[3] += 1;
-            } else if again {
-                c[5] += 1;
-            } else if e.looks > 0 {
-                c[2] += 1;
-            }
-            let wake = e.due > frame
-                && self.held.get(&e.index) == Some(&e.write)
-                && sampled_wake(e.index);
-            if e.due <= frame || wake {
-                c[1] += 1;
-                if !again {
-                    c[4] = c[4].max(frame.saturating_sub(e.written));
-                }
-                if bench {
-                    count_late(&mut c, e);
-                    woken += u64::from(wake);
-                }
-                if e.looks > 0 || mapped || e.flags & FLAG_SOON != 0 {
-                    // (Only these can wait for a look again: `recheck`
-                    // leaves a look, `partly` some bytes mapped; and slots
-                    // given up as streamed out go first when they come back.)
-                    let checked_pos = if again {
-                        if let Some(&checked) = self.checked.get(&e.index) {
-                            let pos = due.checked.len() as u32;
-                            due.checked.push(checked);
-                            pos
-                        } else {
-                            NO_CHECKED
-                        }
-                    } else {
-                        NO_CHECKED
-                    };
-                    due.again.push((e.index, e.write, checked_pos));
-                } else {
-                    due.fresh.push((e.index, e.write));
-                }
-            }
-        }
-        if bench {
-            c[8] = self.held_now(frame).saturating_sub(woken);
-        }
-        c
+        scan_due(&self.entries, &self.held, frame, due, bench, sampled_wake, |e, _| self.checked.get(&e.index).copied())
     }
 
     #[cfg(test)]
@@ -3881,7 +3925,20 @@ impl HostHeap {
         let mut due = Due::with_capacity(hints[0], hints[1], hints[2]);
         let census = {
             let textures = self.queue(super::queue_site::DUE);
-            textures.collect_due_and_census(frame, &mut due, bench)
+            if queue_snapshot() && textures.due_buckets.is_none() {
+                thread_local! { static SNAPSHOT: std::cell::RefCell<QueueSnapshot> = Default::default(); }
+                SNAPSHOT.with_borrow_mut(|snapshot| {
+                    snapshot.capture(&textures);
+                    drop(textures);
+                    let census = snapshot.scan(frame, &mut due, bench, |slot| crate::sampled::sampled_lately(slot, 30) == Some(true));
+                    if !snapshot.checked_again.is_empty() {
+                        snapshot.fill_checked(&self.queue(super::queue_site::DUE), &mut due);
+                    }
+                    census
+                })
+            } else {
+                textures.collect_due_and_census(frame, &mut due, bench)
+            }
         };
         let next_hint = |n: usize| if n == 0 { 0 } else { n.saturating_add((n >> 3).max(16)) };
         self.due_hints[0].store(next_hint(due.again.len()), Ordering::Relaxed);
@@ -9020,6 +9077,43 @@ mod tests {
     /// The table of the first review, plus the counterexample it found: 100
     /// bytes of buffer, an offset of 112 — the clamp this replaced viewed bytes
     /// 96 to 99, which the request had asked nothing about.
+    #[test]
+    fn queue_snapshot_validates_recheck_writes_after_releasing_the_lock() {
+        let mut queue = TextureQueue::default();
+        for index in 1..=4 {
+            queue.written(index, 2, 3, false);
+            let write = queue.entry(index).unwrap().write;
+            queue.recheck(index, write, 4, (0x1000, 4096), 42, 1, 0);
+        }
+        for index in 5..=6 {
+            queue.written(index, 2, 3, false);
+            let write = queue.entry(index).unwrap().write;
+            queue.hold(index, write, 99);
+        }
+        let mut snapshot = QueueSnapshot::default();
+        snapshot.capture(&queue);
+        let mut due = Due::default();
+        let census = snapshot.scan(5, &mut due, true, |slot| slot == 5);
+        let mut locked = Due::default();
+        assert_eq!(census, queue.collect_due_and_census_with(5, &mut locked, true, |slot| slot == 5));
+        assert_eq!((census[1], census[8]), (5, 1));
+        snapshot.fill_checked(&queue, &mut due);
+        assert_eq!(due.ordered(6), locked.ordered(6));
+
+        snapshot.capture(&queue);
+        let mut due = Due::default();
+        snapshot.scan(5, &mut due, true, |_| false);
+        queue.written(2, 6, 7, false);
+        let write = queue.entry(2).unwrap().write;
+        queue.recheck(2, write, 7, (0x9000, 1024), 73, 1, 0);
+        let write = queue.entry(3).unwrap().write;
+        queue.partly(3, write, 6, 1024);
+        queue.take_out(4);
+        snapshot.fill_checked(&queue, &mut due);
+        assert_eq!(due.checked, [(0x1000, 4096, 42, 1, 0)]);
+        assert!(due.again.iter().all(|&(i, _, pos)| (i == 1) == (pos != NO_CHECKED)));
+    }
+
     #[test]
     fn the_range_stays_inside_the_buffer() {
         assert_eq!(range(1024, 0, 256), Some((0, 64)));

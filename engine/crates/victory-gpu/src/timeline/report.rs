@@ -145,7 +145,13 @@ impl Symbols {
                 return None;
             }
             let name = std::ffi::CStr::from_ptr(at.add(NAME).cast());
-            Some(name.to_string_lossy().into_owned())
+            // DbgHelp may return Rust v0 names with their leading underscore
+            // stripped. Decode them before Names::site filters the recorder.
+            let name = name.to_string_lossy();
+            Some(match rustc_demangle::try_demangle(&name) {
+                Ok(symbol) => format!("{symbol:#}"),
+                Err(_) => name.into_owned(),
+            })
         }
     }
 }

@@ -17,6 +17,7 @@
 
 pub(crate) mod ahead;
 pub(crate) mod claim;
+pub(crate) mod hoist;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -1839,7 +1840,9 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
     // With `VICTORY_PRELUDE_UPLOADS=1`: whether to upload is decided when
     // the list is submitted, after the check that refreshes the staging
     // buffer, and the copy goes on the list's prelude ([`PreludeUpload`]).
-    if prelude_uploads() && !baking {
+    // (`VICTORY_THIN_UPLOAD_ORDER` takes it too: an upload a texture pass
+    // records is also claimed by the next submission, [`hoist`].)
+    if (prelude_uploads() || hoist::on()) && !baking {
         if no_wait() && fill_unlocked() {
             let there = match picking {
                 Some(there) if there != u64::MAX => there,
@@ -1851,7 +1854,13 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
             fill_ahead(&staging);
         }
         let on_demand = if staging.on_demand { crate::resource::host_tiled(resource) } else { None };
-        list.defer_prelude_upload(PreludeUpload { staging, copy, on_demand, resource: resource as usize });
+        let hoisted = (hoist::on() && crate::descriptor::IN_TEXTURE_PASS.get())
+            .then(|| Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let upload = PreludeUpload { staging, copy, on_demand, resource: resource as usize, hoisted };
+        if upload.hoisted.is_some() {
+            hoist::push(upload.clone());
+        }
+        list.defer_prelude_upload(upload);
         return;
     }
     // The host texture has the staging buffer's contents: only the check
@@ -1975,6 +1984,9 @@ pub(crate) struct PreludeUpload {
     /// The title's texture, for the check at submission that the host has
     /// not written it since the list was recorded ([`host_written`]).
     resource: usize,
+    /// Recorded by a texture pass and queued for the next submission
+    /// ([`hoist`]): set once a submission claimed it through there.
+    hoisted: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// Whether a host copy or resolve has written the title's texture `resource`.
@@ -1993,6 +2005,18 @@ impl PreludeUpload {
     /// The staging buffer, for the submission's check (`Step::Texture`).
     pub(crate) fn staging(&self) -> Arc<Staging> {
         self.staging.clone()
+    }
+
+    /// Claimed by a submission through [`hoist`], ahead of its own list.
+    pub(crate) fn note_hoisted(&self) {
+        if let Some(hoisted) = &self.hoisted {
+            hoisted.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Whether a submission claimed it through [`hoist`].
+    pub(crate) fn was_hoisted(&self) -> bool {
+        self.hoisted.as_ref().is_some_and(|h| h.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// On the submitting thread, once the check that refreshes the staging
@@ -3592,14 +3616,11 @@ fn a_committed_middle_page_is_not_wholly_unmapped() {
     assert_ne!(unsafe { VirtualFree(base, 0, MEM_RELEASE) }, 0);
 }
 
-/// How many bytes of `[at, at + len)` are committed memory: all of a
-/// texture that is there, some of one streaming in (its smaller mips lie
-/// at the start of its memory, and their pages are mapped first), none of
-/// one not there. With neither the first nor the last page committed the
-/// answer is none without a look at the pages between (two queries for the
-/// slots whose texture is away, which are asked again and again).
+/// Count readable committed bytes. Streamed mip levels may first be resident
+/// between two unmapped ends; let the view map or the region walk find them.
 pub(crate) fn mapped_bytes(at: *const u8, len: usize) -> u64 {
     use crate::memcalls::sys::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, VirtualQuery};
+    use windows_sys::Win32::System::Memory::{PAGE_GUARD, PAGE_NOACCESS};
     if len == 0 {
         return 0;
     }
@@ -3614,10 +3635,7 @@ pub(crate) fn mapped_bytes(at: *const u8, len: usize) -> u64 {
     {
         return there;
     }
-    if !committed(at, 1) && !committed((end - 1) as *const u8, 1) {
-        return 0;
-    }
-    if !by_query() {
+    if !by_query() && committed(at, 1) {
         static BY_PAGE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *BY_PAGE.get_or_init(|| std::env::var_os("VICTORY_MAPPED_BY_PAGE").is_some_and(|v| v == "1")) {
             // By page, without the walk: whole pages, cut to the range.
@@ -3644,7 +3662,7 @@ pub(crate) fn mapped_bytes(at: *const u8, len: usize) -> u64 {
         if n == 0 || next <= p {
             break;
         }
-        if info.State == MEM_COMMIT {
+        if info.State == MEM_COMMIT && info.Protect & (PAGE_GUARD | PAGE_NOACCESS) == 0 {
             there += (next - p) as u64;
         }
         p = next;
@@ -3895,6 +3913,31 @@ mod title_memory_tests {
             }
             assert!(all_there);
             assert!(!with_hole);
+        }
+    }
+
+    /// A streamed texture whose first and last pages are not mapped can
+    /// still have readable pages between them (its first resident level
+    /// need not lie at the start of its memory): they are counted, and a
+    /// page committed but not readable is not. After TaynanGT's fix in
+    /// TaynanGT/Vice-Tay (af7a9ed).
+    #[test]
+    fn mapped_bytes_counts_readable_pages_between_unmapped_ends() {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+        const PAGE: usize = 4096;
+        // SAFETY: every address is inside this test's own reservation.
+        unsafe {
+            let base = VirtualAlloc(std::ptr::null(), 8 * PAGE, MEM_RESERVE, PAGE_NOACCESS).cast::<u8>();
+            assert!(!base.is_null());
+            let middle = base.add(2 * PAGE).cast();
+            assert_eq!(VirtualAlloc(middle, 2 * PAGE, MEM_COMMIT, PAGE_READWRITE), middle);
+            let blocked = base.add(5 * PAGE).cast();
+            assert_eq!(VirtualAlloc(blocked, PAGE, MEM_COMMIT, PAGE_NOACCESS), blocked);
+            let resident = super::mapped_bytes(base.add(19), 7 * PAGE);
+            let empty = super::mapped_bytes(base, 2 * PAGE);
+            assert_ne!(VirtualFree(base.cast(), 0, MEM_RELEASE), 0);
+            assert_eq!(resident, (2 * PAGE) as u64, "the two readable pages in the middle");
+            assert_eq!(empty, 0, "nothing mapped");
         }
     }
 

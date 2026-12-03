@@ -86,10 +86,11 @@ unsafe impl Sync for Host {}
 /// runs a submission: freeing there is a GPU page fault on the freed
 /// texture (a device hang).
 const RETIRED_SHARDS: usize = 16;
-static RETIRED: [Mutex<std::collections::VecDeque<(u64, Retired)>>; RETIRED_SHARDS] =
+type RetiredShard = Mutex<std::collections::VecDeque<(u64, Retired)>>;
+static RETIRED: [RetiredShard; RETIRED_SHARDS] =
     [const { Mutex::new(std::collections::VecDeque::new()) }; RETIRED_SHARDS];
 
-fn retired_shard() -> &'static Mutex<std::collections::VecDeque<(u64, Retired)>> {
+fn retired_shard() -> &'static RetiredShard {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     thread_local! {
         static INDEX: usize = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) & (RETIRED_SHARDS - 1);
@@ -1146,13 +1147,17 @@ fn bury_pool() -> Option<&'static BuryPool> {
 /// Drops what waited for submissions up to `finished` ([`bury_lag`]). The
 /// numbers come in order within each thread's shard.
 fn bury(finished: u64) {
-    const MAX_PENDING_BATCHES: usize = 64;
     uav_pool::drain_retired_uavs(finished);
-    let finished = finished.saturating_sub(bury_lag());
+    bury_retired(&RETIRED, finished.saturating_sub(bury_lag()));
+}
+
+/// Drain the eligible prefix of each shard. Later fences still own their resources.
+fn bury_retired(shards: &[RetiredShard], finished: u64) {
+    const MAX_PENDING_BATCHES: usize = 64;
     let timing = relay_timing().then(Instant::now);
     let mut done: Vec<(u64, Retired)> = Vec::new();
     let mut lock_time = timing.map(|_| Duration::ZERO);
-    for shard in &RETIRED {
+    for shard in shards {
         let asked = timing.map(|_| Instant::now());
         let mut retired = shard.lock().unwrap_or_else(|e| e.into_inner());
         if let (Some(asked), Some(total)) = (asked, lock_time.as_mut()) {
@@ -1199,30 +1204,35 @@ fn bury(finished: u64) {
 
 #[cfg(test)]
 mod bury_tests {
-    use super::{RETIRED, Retired, bury, bury_lag};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use super::{Retired, RetiredShard, bury_retired};
+    use std::sync::mpsc::{Sender, channel};
+    use std::time::Duration;
 
-    struct Flag(Arc<AtomicBool>);
-    impl Drop for Flag {
+    struct Notify(u64, Sender<u64>);
+    impl Drop for Notify {
         fn drop(&mut self) {
-            self.0.store(true, Ordering::Release);
+            self.1.send(self.0).ok();
         }
     }
 
     #[test]
     fn bury_drops_retired_objects_asynchronously() {
-        let dropped = Arc::new(AtomicBool::new(false));
-        RETIRED[0]
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_back((0, Retired::Any(Box::new(Flag(dropped.clone())))));
-        bury(bury_lag());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while !dropped.load(Ordering::Acquire) {
-            assert!(std::time::Instant::now() < deadline, "retired object was not dropped by bury");
-            std::thread::sleep(std::time::Duration::from_millis(1));
+        // Synthetic fence values belong to this test. The device's queue may
+        // still hold resources owned by earlier submissions from other tests.
+        let shards = [RetiredShard::default()];
+        let (tx, rx) = channel();
+        for fence in [7, 9] {
+            shards[0].lock().unwrap().push_back((fence, Retired::Any(Box::new(Notify(fence, tx.clone())))));
         }
+
+        bury_retired(&shards, 6);
+        assert_eq!(shards[0].lock().unwrap().len(), 2);
+        bury_retired(&shards, 7);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(7));
+        assert_eq!(shards[0].lock().unwrap().front().map(|entry| entry.0), Some(9));
+        bury_retired(&shards, 9);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(9));
+        assert!(shards[0].lock().unwrap().is_empty());
     }
 }
 
@@ -1685,6 +1695,62 @@ fn vram_budget_cap() -> Option<u64> {
         tracing::info!(mb, "the card's memory: no more than this is taken as the budget (VICTORY_VRAM_BUDGET_MB)");
         Some(mb << 20)
     })
+}
+
+/// An explicit reserve applies to the whole host budget. The frame-generation
+/// launcher plan supplies its own budget. By default DXGI's full budget is
+/// available to the host; the texture queue enforces automatic headroom.
+fn small_card_headroom() -> Option<u64> {
+    static BYTES: OnceLock<Option<u64>> = OnceLock::new();
+    *BYTES.get_or_init(|| {
+        if std::env::var_os("VICTORY_FRAMEGEN_ROOM_RESERVE").is_some() {
+            return Some(0);
+        }
+        let mb = std::env::var("VICTORY_SMALL_CARD_HEADROOM_MB").ok()?.trim().parse::<u64>().ok()?;
+        Some(mb.min(2048) << 20)
+    })
+}
+
+/// Read settings only. A budget query can run during host initialization.
+pub(crate) fn automatic_texture_headroom() -> u64 {
+    static BYTES: OnceLock<u64> = OnceLock::new();
+    *BYTES.get_or_init(|| {
+        if vram_budget_cap().is_some() || small_card_headroom().is_some()
+            || std::env::var_os("VICTORY_TEXTURE_ROOM_PERCENT").is_some()
+            || std::env::var_os("VICTORY_TEXTURE_BUDGET_MB").is_some()
+        {
+            0
+        } else {
+            512 << 20
+        }
+    })
+}
+
+fn planned_budget(system: u64, cap: Option<u64>, headroom: Option<u64>) -> u64 {
+    match cap {
+        Some(cap) => system.min(cap),
+        None => crate::resource::small_card_line(system, system, headroom.unwrap_or(0)),
+    }
+}
+
+#[cfg(test)]
+mod small_card_tests {
+    use super::planned_budget;
+
+    #[test]
+    fn reserve_within_dxgi_budget_and_preserve_manual_and_framegen_plans() {
+        const MB: u64 = 1 << 20;
+        let reserve = Some(512 * MB);
+        assert_eq!(planned_budget(5116 * MB, None, None), 5116 * MB);
+        assert_eq!(planned_budget(5116 * MB, None, reserve), 4604 * MB);
+        assert_eq!(planned_budget(5116 * MB, Some(4096 * MB), reserve), 4096 * MB);
+        assert_eq!(planned_budget(5116 * MB, Some(8192 * MB), reserve), 5116 * MB);
+        assert_eq!(planned_budget(5116 * MB, None, Some(0)), 5116 * MB);
+        assert_eq!(planned_budget(7680 * MB, None, reserve), 7680 * MB);
+        assert_eq!(planned_budget(2300 * MB, None, reserve), 2048 * MB);
+        assert_eq!(planned_budget(1024 * MB, None, reserve), 1024 * MB);
+        assert_eq!(planned_budget(0, None, reserve), 0);
+    }
 }
 
 /// The host if it has been made (never makes it).
@@ -4987,6 +5053,9 @@ struct Deferred {
     /// Title textures whose upload the list's prelude records if the check at
     /// submission finds it due (`crate::texture::prelude_uploads`).
     prelude_uploads: Vec<crate::texture::PreludeUpload>,
+    /// Uploads other lists' texture passes recorded, claimed by this list's
+    /// prelude ahead of its own (`crate::texture::hoist`): held as long.
+    hoisted_uploads: Vec<crate::texture::PreludeUpload>,
     /// Title textures whose staging buffer the list's prelude detiles on the
     /// card before the list copies from it (`crate::gpudetile`).
     detiles: Vec<std::sync::Arc<crate::texture::Staging>>,
@@ -5113,6 +5182,7 @@ impl Deferred {
         self.copies.trim();
         self.uploads.trim();
         self.prelude_uploads.clear();
+        self.hoisted_uploads.clear();
         self.upload_bytes = 0;
         self.kept.trim();
         self.bound.trim();
@@ -8113,6 +8183,7 @@ pub(crate) mod card_copy;
 mod card_steps;
 #[cfg(feature = "diagnostics")]
 mod fill_wait;
+pub(crate) mod heap_order;
 #[cfg(feature = "diagnostics")]
 pub(crate) mod indirects;
 mod font;
@@ -11136,6 +11207,15 @@ impl Host {
         if !publish {
             wait_sent();
         }
+        // With thin lists and `VICTORY_THIN_HEAP_ORDER`: the refreshes heap
+        // buffer passes found, once the passes this submission's lists may
+        // have skipped have ended, go in front of its first list's steps,
+        // before anything plans or asks about them (`heap_order`).
+        if let Some(first) = runs.first()
+            && heap_order::on()
+        {
+            heap_order::take_into(first);
+        }
         next("submit: upscaling bookkeeping");
         // Upscalings these lists recorded, in submission order: the next
         // present tags the latest (frame generation).
@@ -11438,7 +11518,20 @@ impl Host {
         // Whether a list ahead in the submission writes title memory in
         // place from shaders ([`card_copy`]).
         let mut card_wait = false;
+        // With thin lists and `VICTORY_THIN_UPLOAD_ORDER`: the uploads that
+        // texture passes recorded, once the passes this submission's lists
+        // may have read slots of have ended, go on the prelude of its first
+        // title list, ahead of that list's own (`crate::texture::hoist`).
+        // (Our list of steps done on the card, if any, samples no title
+        // texture.)
+        let mut hoisted = if crate::texture::hoist::on() { crate::texture::hoist::take() } else { Vec::new() };
+        let first_title_run = usize::from(own.is_some());
         for (run_idx, list) in runs.iter().enumerate() {
+            let mut claimed = Vec::new();
+            if run_idx == first_title_run && !hoisted.is_empty() {
+                batch.flush_copy();
+                claimed = list.claim_hoisted(&mut batch, std::mem::take(&mut hoisted));
+            }
             let prelude_uploads = list.has_prelude_uploads.load(Ordering::Relaxed);
             if prelude_uploads {
                 batch.flush_copy();
@@ -11450,7 +11543,11 @@ impl Host {
                 batch.flush_copy();
             }
             // (None unless `VICTORY_PRELUDE_UPLOADS=1`.)
-            let uploads = list.prelude_uploads(&mut batch);
+            let mut uploads = list.prelude_uploads(&mut batch);
+            if !claimed.is_empty() {
+                claimed.append(&mut uploads);
+                uploads = claimed;
+            }
             if let Some(plan) = list.prepare_prelude(uploads, this_submission, card_wait) {
                 pending_preludes.push((run_idx, PreludeJob { list: *list, plan }));
             }
@@ -14482,8 +14579,45 @@ impl HostList {
         batch.refresh_textures();
         waiting
             .into_iter()
-            .filter_map(|upload| upload.finish_refresh().map(|first| (upload, first)))
+            .filter_map(|upload| {
+                let first = upload.finish_refresh();
+                if upload.was_hoisted() {
+                    crate::texture::hoist::own_list(first.is_some());
+                }
+                first.map(|first| (upload, first))
+            })
             .collect()
+    }
+
+    /// At submission, before the list's steps: the uploads texture passes of
+    /// other lists recorded (`crate::texture::hoist::take`), claimed for this
+    /// list's prelude ahead of its own uploads, each with whether it is the
+    /// first upload into its host copy. Their staging buffers are refreshed
+    /// first, and those claimed are held until the list is reset.
+    fn claim_hoisted(
+        &self,
+        batch: &mut Batch,
+        hoisted: Vec<crate::texture::PreludeUpload>,
+    ) -> Vec<(crate::texture::PreludeUpload, bool)> {
+        for upload in &hoisted {
+            let staging = upload.staging();
+            if batch.texture_due_staging(&staging) {
+                batch.due.push(staging);
+            }
+        }
+        batch.refresh_textures();
+        let total = hoisted.len();
+        let claimed: Vec<_> = hoisted
+            .into_iter()
+            .filter_map(|upload| upload.finish_refresh().map(|first| (upload, first)))
+            .collect();
+        crate::texture::hoist::claimed(claimed.len(), total - claimed.len());
+        let mut deferred = self.deferred();
+        for (upload, _) in &claimed {
+            upload.note_hoisted();
+            deferred.hoisted_uploads.push(upload.clone());
+        }
+        claimed
     }
 
     /// A copy source owned exclusively by this list until reset after its
@@ -18452,6 +18586,8 @@ impl Meter {
                 "placed texture views: {} writes of another view of the texture a slot showed (it kept the old view until the new was made)",
                 crate::descriptor::host::KEPT_VIEWS.load(Ordering::Relaxed)
             );
+            crate::texture::hoist::line();
+            heap_order::line();
             crate::tiles::status();
             {
                 let [queued, due, away, partly, oldest, again] =
@@ -20166,7 +20302,12 @@ impl Host {
             VIDEO_MEMORY_AT.store(now_ms() + 1, Ordering::Release);
         }
         // (`VICTORY_VRAM_BUDGET_MB`: no more than that is taken as the budget)
-        let budget = vram_budget_cap().map_or(own.Budget, |cap| own.Budget.min(cap));
+        let budget = planned_budget(own.Budget, vram_budget_cap(), small_card_headroom());
+        if budget < own.Budget && vram_budget_cap().is_none() {
+            static NOTE: std::sync::Once = std::sync::Once::new();
+            NOTE.call_once(|| tracing::info!(system_mb = own.Budget >> 20, planned_mb = budget >> 20,
+                "small card: explicit VRAM headroom (VICTORY_SMALL_CARD_HEADROOM_MB)"));
+        }
         Some([budget, own.CurrentUsage, shared.Budget, shared.CurrentUsage])
     }
 

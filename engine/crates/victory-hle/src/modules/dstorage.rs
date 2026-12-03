@@ -12,7 +12,8 @@
 //! console's hardware runs them: in parallel, started in queue order,
 //! queues served by weighted round robin over their priorities (about 10x
 //! per level, counted in bytes), with at most the staging buffer's worth of
-//! compressed source in flight. Each request reads its source (a file or
+//! temporary input, intermediate, output and codec scratch in flight. Each
+//! request reads its source (a file or
 //! memory), inflates zlib data and/or unpacks BCPack data, and writes the
 //! destination (an address, or physical pages). Completion is what stays
 //! in order: a status entry is written once every request enqueued before
@@ -364,11 +365,19 @@ extern "system" fn set_staging_buffer_size(_: Factory, size: u32) -> HRESULT {
     tracing::info!(size, floor, "dstorage: staging buffer size");
     if let Some(scheduler) = scheduler() {
         scheduler.lock().staging = u64::from(size).max(floor);
+        scheduler.work.notify_all();
     }
     S_OK
 }
 
-/// `VICTORY_DSTORAGE_STAGING_NEXT=1` (off by default): a head read that
+/// Full per-request workspace accounting by default. Setting VICTORY_STORAGE_BUDGET=0
+/// allows measurements with the historical admission rule using the same decoder.
+fn storage_budget() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_STORAGE_BUDGET").is_none_or(|v| v != "0"))
+}
+
+/// In source-only mode, `VICTORY_DSTORAGE_STAGING_NEXT=1` lets a head read that
 /// does not fit in staging lets the next lane by weight whose head fits
 /// start instead of holding every worker back, and a request gives its
 /// staging back once its source is read, not when it is done.
@@ -963,6 +972,11 @@ struct Lanes {
     /// Bytes of staging held by running requests, and the limit.
     staged: u64,
     staging: u64,
+    /// Charge the whole decoder workspace, or only the input during a source-byte comparison.
+    budgeted: bool,
+    staging_peak: u64,
+    largest_request: u64,
+    oversized: u64,
     /// A start waited for staging space since the last finish.
     starved: bool,
     /// [`staging_next`].
@@ -1022,6 +1036,7 @@ struct Job {
     note: Note,
     file: HeldFile,
     staging: u64,
+    admission_error: Option<HRESULT>,
 }
 
 // SAFETY: as for `Lane`.
@@ -1039,6 +1054,10 @@ fn scheduler() -> Option<&'static Scheduler> {
             next_seq: 0,
             staged: 0,
             staging: STAGING,
+            budgeted: storage_budget(),
+            staging_peak: 0,
+            largest_request: 0,
+            oversized: 0,
             starved: false,
             next: staging_next(),
             clock: [0; 3],
@@ -1280,7 +1299,7 @@ mod stuck {
                                 class = lane.class,
                                 staged = lanes.staged,
                                 staging = lanes.staging,
-                                need = staging_bytes(&read.request),
+                                need = ?lanes.admission(&read.request),
                                 running = lanes.running_since.len(),
                                 "dstorage stuck: a read submitted and not started"
                             )
@@ -1458,15 +1477,16 @@ fn work(scheduler: &'static Scheduler) {
             lanes = scheduler.work.wait(lanes).unwrap_or_else(|e| e.into_inner());
             continue;
         };
+        let release_on_read = !lanes.budgeted && lanes.next;
         drop(lanes);
         let started = std::time::Instant::now();
         let traced = Traced::start(&job);
         let reading = victory_gpu::timeline::span("streaming: a request");
-        // With `staging_next`, the staging goes back once the source is
-        // read; the rest of the request still runs on this worker.
+        // Source-only measurements may return the old reservation after I/O. Full
+        // accounting holds it through decode, publication and any scatter retries.
         let (staging, mut released) = (job.staging, false);
-        let result = execute(&job.request, || {
-            if staging > 0 && staging_next() {
+        let result = job.admission_error.map_or_else(|| execute(&job.request, || {
+            if staging > 0 && release_on_read {
                 let mut lanes = scheduler.lock();
                 lanes.staged -= staging;
                 if std::mem::take(&mut lanes.starved) {
@@ -1474,7 +1494,7 @@ fn work(scheduler: &'static Scheduler) {
                 }
                 released = true;
             }
-        });
+        }), Err);
         if released {
             job.staging = 0;
         }
@@ -1485,7 +1505,7 @@ fn work(scheduler: &'static Scheduler) {
             traced.end(&job, &result);
         }
         lanes = scheduler.lock();
-        lanes.count(&job, started);
+        lanes.count(&job, started, result.is_ok());
         lanes.finish(job, result);
         if std::mem::take(&mut lanes.starved) {
             scheduler.work.notify_all();
@@ -1495,13 +1515,15 @@ fn work(scheduler: &'static Scheduler) {
 }
 
 impl Lanes {
-    /// Counts a finished request; every 5 s a debug line sums them up.
-    fn count(&mut self, job: &Job, started: std::time::Instant) {
+    /// Counts a finished request; every 5 s one line sums them up.
+    fn count(&mut self, job: &Job, started: std::time::Instant, succeeded: bool) {
         let (requests, bytes, busy) = &mut self.done;
         *requests += 1;
-        *bytes += u64::from(job.request.destination_size);
+        if succeeded {
+            *bytes += u64::from(job.request.destination_size);
+        }
         *busy += started.elapsed();
-        if job.request.options & BCPACK != 0 {
+        if succeeded && job.request.options & BCPACK != 0 {
             self.bcpack.0 += u64::from(job.request.destination_size);
             self.bcpack.1 += started.elapsed();
         }
@@ -1525,12 +1547,21 @@ impl Lanes {
                         "dstorage: native bridge counters");
                 }
             }
-            tracing::debug!(
+            tracing::info!(
                 requests = *requests,
                 mb_per_s = format_args!("{:.1}", *bytes as f64 / elapsed.as_secs_f64() / 1e6),
                 busy_workers = format_args!("{:.2}", busy.as_secs_f64() / elapsed.as_secs_f64()),
                 reading_workers = format_args!("{:.2}", reading / elapsed.as_secs_f64()),
                 staging_waits = std::mem::take(&mut self.refused),
+                workspace_budget = self.budgeted,
+                staging_bytes = self.staged,
+                staging_peak_bytes = self.staging_peak,
+                largest_request_bytes = self.largest_request,
+                allocation_failures = ALLOCATION_FAILURES.load(Ordering::Relaxed),
+                staging_limit_bytes = self.staging,
+                oversized_requests = self.oversized,
+                retained_zlib_states = INFLATE_STATES.load(Ordering::Relaxed),
+                spare_buffer_bytes = KEPT.load(Ordering::Relaxed),
                 native_staging_attempts_total = NATIVE_READ_ATTEMPTS.load(Ordering::Relaxed),
                 native_staging_successes_total = NATIVE_READ_SUCCESSES.load(Ordering::Relaxed),
                 native_staging_fallbacks_total = NATIVE_READ_FALLBACKS.load(Ordering::Relaxed),
@@ -1561,7 +1592,7 @@ impl Lanes {
             .filter(|(_, l)| l.class == class)
             .filter_map(|(&id, l)| Some((l.clock, l.reads.front()?.0, id)))
             .min()?;
-        if self.next
+        if (self.budgeted || self.next)
             && !self.fits(id)
             && let Some(other) = self.fitting()
         {
@@ -1569,21 +1600,38 @@ impl Lanes {
             self.starved = true;
             id = other;
         }
+        let (_, read) = self.lanes.get(&id)?.reads.front()?;
+        let (staging, admission_error) = match self.admission(&read.request) {
+            Ok(bytes) if self.room_for(bytes) => (bytes, None),
+            Ok(_) => {
+                self.starved = true;
+                self.refused += 1;
+                return None;
+            }
+            Err(hr) => (0, Some(hr)),
+        };
         let lane = self.lanes.get_mut(&id)?;
         let class = lane.class;
-        let (_, read) = lane.reads.front()?;
-        let staging = staging_bytes(&read.request);
-        if self.staged > 0 && self.staged + staging > self.staging {
-            self.starved = true;
-            self.refused += 1;
-            return None;
-        }
         let (seq, Read { request, note, file }) = lane.reads.pop_front()?;
         lane.running.insert(seq);
         if stuck::on() {
             self.running_since.insert((id, seq), stuck::Started::new(&request));
         }
         self.staged += staging;
+        self.staging_peak = self.staging_peak.max(self.staged);
+        self.largest_request = self.largest_request.max(staging);
+        if admission_error == Some(E_OUTOFMEMORY) {
+            self.oversized += 1;
+            let requested = staging_bytes(&request).unwrap_or_default();
+            self.largest_request = self.largest_request.max(requested);
+            if self.oversized.is_power_of_two() {
+                tracing::warn!(
+                    lane = id, seq, source_bytes = request.source_size, intermediate_bytes = request.intermediate_size,
+                    destination_bytes = request.destination_size, need = requested, limit_bytes = self.staging,
+                    oversized_requests = self.oversized, "dstorage: request exceeds the workspace budget"
+                );
+            }
+        }
         let size = u64::from(request.destination_size.max(request.source_size)).max(1);
         self.now = self.clock[class];
         self.clock[class] += size * COST[class];
@@ -1596,15 +1644,32 @@ impl Lanes {
             note,
             file,
             staging,
+            admission_error,
         })
     }
 
-    /// Whether a lane's head read has room in staging.
+    fn admission(&self, request: &Request) -> Result<u64, HRESULT> {
+        if !self.budgeted {
+            let buffered = request.options & (ZLIB | BCPACK | PAGE_DESTINATION) != 0;
+            return Ok(if buffered && request.options & MEMORY_SOURCE == 0 { u64::from(request.source_size) } else { 0 });
+        }
+        let bytes = staging_bytes(request)?;
+        if bytes > self.staging { Err(E_OUTOFMEMORY) } else { Ok(bytes) }
+    }
+
+    fn room_for(&self, bytes: u64) -> bool {
+        (!self.budgeted && self.staged == 0) || bytes <= self.staging.saturating_sub(self.staged)
+    }
+
+    /// Whether a lane's head read has room in staging, or can retire immediately as a failure.
     fn fits(&self, id: u64) -> bool {
         let Some((_, read)) = self.lanes.get(&id).and_then(|l| l.reads.front()) else {
             return false;
         };
-        self.staged == 0 || self.staged + staging_bytes(&read.request) <= self.staging
+        match self.admission(&read.request) {
+            Ok(bytes) => self.room_for(bytes),
+            Err(_) => true,
+        }
     }
 
     /// The lane `start` would pick among those whose head fits.
@@ -1764,16 +1829,37 @@ impl Lane {
     }
 }
 
-/// Staging bytes a request holds while it runs: what it buffers between
-/// the file and the destination. Raw reads go straight to their
-/// destination, memory sources need none (as on the console).
-fn staging_bytes(request: &Request) -> u64 {
-    let buffered = request.options & (ZLIB | BCPACK | PAGE_DESTINATION) != 0;
-    if buffered && request.options & MEMORY_SOURCE == 0 {
-        u64::from(request.source_size)
-    } else {
-        0
+/// Peak temporary ownership reserved before any worker allocation. Page
+/// destinations reserve their scatter fallback even when a direct window can
+/// avoid it. Borrowed memory and the title's final backing are not staging.
+/// Reusable per-thread zlib states and immutable tables have separate bounded
+/// lifetimes; they are not per-request buffers (see INFLATE_STATES).
+fn staging_bytes(request: &Request) -> Result<u64, HRESULT> {
+    if request.options & !(ZLIB | BCPACK | PAGE_DESTINATION | MEMORY_SOURCE) != 0 {
+        return Err(E_NOTIMPL);
     }
+    if request.options & (ZLIB | BCPACK) == 0 && request.source_size > request.destination_size {
+        return Err(E_INVALIDARG);
+    }
+    // Scratch::zeroed uses this same size class when taking a spare or allocating.
+    let capacity = |len: u32| scratch_capacity(len as usize) as u64;
+    let compressed = request.options & (ZLIB | BCPACK) != 0;
+    let input = if compressed && request.options & MEMORY_SOURCE == 0 { capacity(request.source_size) } else { 0 };
+    let intermediate = if request.options & ZLIB != 0 && request.options & BCPACK != 0 {
+        capacity(request.intermediate_size)
+    } else { 0 };
+    let output = if request.options & PAGE_DESTINATION != 0 {
+        capacity(if compressed { request.destination_size } else { request.source_size })
+    } else { 0 };
+    let bc = ((request.options & BCPACK) >> 1) as u8;
+    let scratch = if bc != 0 {
+        bcpack::scratch_bytes(bc, request.destination_size as usize).map_err(|_| INVALID_DATA)? as u64
+    } else { 0 };
+    // Combined decode releases the compressed input before allocating output
+    // staging and BC records. Reserve the larger phase, not their sum.
+    Ok(if compressed && request.options & ZLIB != 0 && bc != 0 {
+        (input + intermediate).max(intermediate + output + scratch)
+    } else { input + output + scratch })
 }
 
 /// Ends a queue: what was not started is dropped, and this waits for the
@@ -1816,7 +1902,7 @@ struct Request {
     source: *const c_void,
     offset: u64,
     source_size: u32,
-    /// Compressed size between two decompression stages; unused here.
+    /// Capacity of the zlib output consumed by the BCPack stage.
     intermediate_size: u32,
     /// Matched by cancellation; the title leaves it 0.
     tag: u64,
@@ -2462,9 +2548,10 @@ fn execute(request: &Request, landed: impl FnOnce()) -> Result<(), HRESULT> {
     landed();
     // The console's order: zlib first, then BCPack.
     let source = if bc != 0 && options & ZLIB != 0 {
-        let mut packed = Scratch::zeroed(request.intermediate_size as usize);
+        let mut packed = Scratch::zeroed(request.intermediate_size as usize).map_err(|hr| fail(hr, "intermediate buffer"))?;
         let n = inflate(&source, &mut packed).map_err(|hr| fail(hr, "zlib"))?;
         packed.truncate(n);
+        drop(source);
         Held::Scratch(packed)
     } else {
         source
@@ -2484,15 +2571,34 @@ fn execute(request: &Request, landed: impl FnOnce()) -> Result<(), HRESULT> {
     Ok(())
 }
 
+// One retained codec state per worker that has used zlib; no payload is kept.
+// zlib-rs 0.6.8 owns one fixed state + 32 KiB window per instance. These are
+// bounded by the worker count and reported separately from temporary staging.
+static INFLATE_STATES: AtomicU64 = AtomicU64::new(0);
+
+struct InflateState(zlib_rs::Inflate);
+
+impl InflateState {
+    fn new() -> Self {
+        let state = zlib_rs::Inflate::new(true, 15);
+        INFLATE_STATES.fetch_add(1, Ordering::Relaxed);
+        Self(state)
+    }
+}
+
+impl Drop for InflateState {
+    fn drop(&mut self) { INFLATE_STATES.fetch_sub(1, Ordering::Relaxed); }
+}
+
 /// Inflates a zlib stream into `out`, returning the bytes written. A stream
 /// that ends short of `out` passes: the title's chunks fill it exactly, and
 /// nothing says that is required.
 fn inflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     thread_local! {
-        static INFLATE: std::cell::RefCell<zlib_rs::Inflate> =
-            std::cell::RefCell::new(zlib_rs::Inflate::new(true, 15));
+        static INFLATE: std::cell::RefCell<InflateState> = std::cell::RefCell::new(InflateState::new());
     }
     INFLATE.with_borrow_mut(|state| {
+        let state = &mut state.0;
         state.reset(true);
         // `Inflate::decompress` cannot distinguish a valid empty stream from
         // an insufficient buffer when `avail_out == 0`, so use a 1-byte scratch
@@ -2580,7 +2686,7 @@ fn read_source(request: &Request) -> Result<Held, HRESULT> {
         let bytes = unsafe { std::slice::from_raw_parts(request.source.cast(), size) };
         return Ok(Held::Borrowed(bytes));
     }
-    let mut bytes = Scratch::zeroed(size);
+    let mut bytes = Scratch::zeroed(size)?;
     read_into_owned(request, &mut bytes.bytes)?;
     Ok(Held::Scratch(bytes))
 }
@@ -2615,6 +2721,7 @@ struct Scratch {
     keep: bool,
 }
 
+static ALLOCATION_FAILURES: AtomicU64 = AtomicU64::new(0);
 const SPARE_COUNT: usize = 3;
 const SPARE_MAX: usize = 32 << 20;
 
@@ -2690,29 +2797,63 @@ fn buffers_on() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_DSTORAGE_BUFFERS").is_none_or(|v| v != "0"))
 }
 
+/// Byte capacity charged for an owned source, intermediate or scatter buffer.
+fn scratch_capacity(len: usize) -> usize {
+    if len == 0 || len > SPARE_MAX || !buffers_on() {
+        len
+    } else {
+        len.next_power_of_two().clamp(64 << 10, SPARE_MAX)
+    }
+}
+
 impl Scratch {
-    /// `len` zero bytes.
-    fn zeroed(len: usize) -> Scratch {
-        if !buffers_on() || len > SPARE_MAX {
-            return Scratch { bytes: vec![0; len], keep: false };
-        }
-        let spare = SPARE.with_borrow_mut(|spare| {
-            let spare = &mut spare.0;
-            let best = (0..spare.len()).filter(|&i| spare[i].capacity() >= len).min_by_key(|&i| spare[i].capacity());
-            best.map(|i| spare.swap_remove(i))
-        });
-        if let Some(bytes) = &spare {
-            scratch_left(&KEPT, bytes.capacity() as u64);
-        }
-        let mut bytes = if let Some(mut bytes) = spare {
-            bytes.clear();
-            bytes
+    /// Reserve before zeroing so commit exhaustion can be reported through the queue.
+    fn zeroed(len: usize) -> Result<Scratch, HRESULT> {
+        let charge = scratch_capacity(len);
+        let keep = len != 0 && len <= SPARE_MAX && buffers_on();
+        let budgeted = storage_budget();
+        let spare = if keep {
+            SPARE.with_borrow_mut(|spares| {
+                let best = spares.0.iter().enumerate().filter(|(_, bytes)| {
+                    let cap = bytes.capacity();
+                    cap >= len && (!budgeted || cap <= charge)
+                }).min_by_key(|(_, bytes)| bytes.capacity()).map(|(i, _)| i);
+                best.map(|i| spares.0.swap_remove(i))
+            })
         } else {
-            // Room for the next larger request too.
-            Vec::with_capacity(len.next_power_of_two().clamp(64 << 10, SPARE_MAX))
+            None
+        };
+        let mut bytes = match spare {
+            Some(mut bytes) => {
+                scratch_left(&KEPT, bytes.capacity() as u64);
+                bytes.clear();
+                bytes
+            }
+            None => {
+                let mut bytes = Vec::new();
+                if bytes.try_reserve_exact(charge).is_err() {
+                    // A worker can hold up to three idle buffers that don't fit this
+                    // request. Free their commitments before retrying the allocation.
+                    let freed = SPARE.with_borrow_mut(|spares| {
+                        let n = spares.0.len();
+                        for v in spares.0.drain(..) {
+                            scratch_left(&KEPT, v.capacity() as u64);
+                        }
+                        n
+                    });
+                    if freed == 0 || bytes.try_reserve_exact(charge).is_err() {
+                        let failures = ALLOCATION_FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
+                        if failures.is_power_of_two() {
+                            tracing::warn!(requested_bytes = len, capacity_bytes = charge, failures, "dstorage: worker allocation refused");
+                        }
+                        return Err(E_OUTOFMEMORY);
+                    }
+                }
+                bytes
+            }
         };
         bytes.resize(len, 0);
-        Scratch { bytes, keep: true }
+        Ok(Scratch { bytes, keep })
     }
 
     fn truncate(&mut self, len: usize) {
@@ -2913,7 +3054,7 @@ fn into_pages(
         super::xmem::pages_written(pages, offset, len);
         return filled;
     }
-    let mut data = Scratch::zeroed(len);
+    let mut data = Scratch::zeroed(len)?;
     let n = fill(&mut data)?;
     // A page the title has just made, or a view the host refuses for a moment (commit
     // or address space short while a load maps many at once), can come right a little
@@ -4042,6 +4183,10 @@ mod tests {
             next_seq: 0,
             staged: 0,
             staging,
+            budgeted: false,
+            staging_peak: 0,
+            largest_request: 0,
+            oversized: 0,
             starved: false,
             next: false,
             clock: [0; 3],
@@ -4199,6 +4344,75 @@ mod tests {
     }
 
     #[test]
+    fn workspace_charges_only_overlapping_phases_and_all_supported_codecs() {
+        let mut r = request(0, std::ptr::null_mut(), 16, std::ptr::null(), 0, 32);
+        r.intermediate_size = 48;
+        let cap = |n| scratch_capacity(n) as u64;
+        let codec = bcpack::scratch_bytes(4, 16).unwrap() as u64;
+        for (options, charge) in [
+            (0, 0), (MEMORY_SOURCE, 0), (PAGE_DESTINATION, cap(32)), (PAGE_DESTINATION | MEMORY_SOURCE, cap(32)),
+            (ZLIB, cap(32)), (ZLIB | MEMORY_SOURCE, 0),
+            (ZLIB | PAGE_DESTINATION, cap(32) + cap(16)), (ZLIB | MEMORY_SOURCE | PAGE_DESTINATION, cap(16)),
+            (4 << 1, cap(32) + codec), (4 << 1 | MEMORY_SOURCE, codec),
+            (ZLIB | 4 << 1 | PAGE_DESTINATION, (cap(32) + cap(48)).max(cap(48) + cap(16) + codec)),
+            (ZLIB | 4 << 1 | MEMORY_SOURCE | PAGE_DESTINATION, cap(48) + cap(16) + codec),
+        ] {
+            r.options = options;
+            r.destination_size = if options & (ZLIB | BCPACK) == 0 { 32 } else { 16 };
+            assert_eq!(staging_bytes(&r), Ok(charge), "options {options:#x}");
+        }
+        r.options = ZLIB | 4 << 1 | PAGE_DESTINATION;
+        r.source_size = 3 << 20;
+        assert_eq!(staging_bytes(&r), Ok(cap(3 << 20) + cap(48)));
+        r.options = 2 << 1 | MEMORY_SOURCE;
+        assert_eq!(staging_bytes(&r), Ok(bcpack::scratch_bytes(2, 16).unwrap() as u64));
+        r.destination_size = 15;
+        assert_eq!(staging_bytes(&r), Err(INVALID_DATA));
+        r.options = PAGE_DESTINATION;
+        assert_eq!(staging_bytes(&r), Err(E_INVALIDARG));
+        r.options = u64::MAX;
+        assert_eq!(staging_bytes(&r), Err(E_NOTIMPL));
+    }
+
+    #[test]
+    fn workspace_budget_keeps_fifo_and_retires_errors_before_running_the_next_request() {
+        const KB: u32 = 1024;
+        let mut l = lanes(192 * u64::from(KB));
+        l.budgeted = true;
+        for id in 0..2 {
+            l.lanes.insert(id, Lane::new(1, 64));
+        }
+        read(&mut l, 0, ZLIB, 128 * KB);
+        read(&mut l, 0, ZLIB, 128 * KB);
+        read(&mut l, 1, ZLIB, 64 * KB);
+        l.submit(0, false);
+        l.submit(1, false);
+        let first = l.start().unwrap();
+        l.lanes.get_mut(&1).unwrap().clock = u64::MAX / 2;
+        let small = l.start().unwrap();
+        assert_eq!((first.lane, small.lane, l.staged), (0, 1, l.staging));
+        assert!(l.start().is_none());
+        l.finish(small, Err(INVALID_DATA));
+        assert!(l.start().is_none());
+        l.finish(first, Ok(()));
+        let second = l.start().unwrap();
+        assert_eq!(second.lane, 0);
+        l.finish(second, Ok(()));
+        assert_eq!((l.staged, l.staging_peak), (0, l.staging));
+
+        read(&mut l, 0, ZLIB, 512 * KB);
+        read(&mut l, 0, 2 << 1, 15);
+        read(&mut l, 0, MEMORY_SOURCE, 512 * KB);
+        l.submit(0, false);
+        for expected in [Some(E_OUTOFMEMORY), Some(INVALID_DATA), None] {
+            let job = l.start().unwrap();
+            assert_eq!((job.staging, job.admission_error), (0, expected));
+            l.finish(job, expected.map_or(Ok(()), Err));
+        }
+        assert_eq!((l.staged, l.oversized, l.largest_request), (0, 1, 512 * u64::from(KB)));
+    }
+
+    #[test]
     fn a_poll_sees_an_entry_written_while_it_waits() {
         let array = status_array(1).cast::<Instance<StatusArray>>();
         // SAFETY: an array we created.
@@ -4261,6 +4475,32 @@ mod tests {
         void(queue, 0x30);
         assert_eq!(wait(array, 0), S_OK);
         assert_eq!(out, bc4_blocks());
+    }
+
+    #[test]
+    fn combined_memory_decode_writes_scattered_pages_across_an_unaligned_boundary() {
+        with_test_tables();
+        let packed = compress_zlib(&BC4_STREAM);
+        let mut pages = [0usize; 2];
+        for page in &mut pages {
+            let mut count = 1;
+            assert_eq!(super::super::xmem::XMemAllocatePhysicalPages(0, &mut count, page), 1);
+        }
+        let (queue, array) = (new_queue(1), status_array(1));
+        let mut r = request(ZLIB | 4 << 1 | MEMORY_SOURCE | PAGE_DESTINATION,
+            pages.as_mut_ptr().cast(), 16, packed.as_ptr().cast(), 0, packed.len());
+        r.page_offset = (PAGE - 8) as u64;
+        r.intermediate_size = BC4_STREAM.len() as u32;
+        enqueue(queue, &r);
+        enqueue_status(queue, array, 0);
+        void(queue, 0x30);
+        assert_eq!(wait(array, 0), S_OK);
+        let expected = bc4_blocks();
+        assert_eq!(super::super::xmem::page_window(&pages[..1], PAGE - 8, 8).unwrap().bytes(), &expected[..8]);
+        assert_eq!(super::super::xmem::page_window(&pages[1..], 0, 8).unwrap().bytes(), &expected[8..]);
+        assert_eq!(super::super::xmem::XMemFreePhysicalPages(2, pages.as_ptr()), 1);
+        void(queue, 0x10);
+        void(array, 0x10);
     }
 
     /// BCPack tables we made (uniform models; BC4 index pairs: low 3 bits,
@@ -4607,26 +4847,26 @@ mod tests {
         // total kept is shared with the other tests' workers, so it is only
         // bounded from below here.)
         std::thread::spawn(move || {
-            let mut first = Scratch::zeroed(100_000);
+            let mut first = Scratch::zeroed(100_000).unwrap();
             first.fill(0xAB);
             let at = first.as_ptr();
             let capacity = first.bytes.capacity();
             drop(first);
             assert_eq!(spare(), 1, "kept");
             assert!(KEPT.load(Ordering::Relaxed) >= capacity as u64, "and counted");
-            let second = Scratch::zeroed(90_000);
+            let second = Scratch::zeroed(90_000).unwrap();
             assert_eq!(second.as_ptr(), at, "the same memory");
             assert_eq!(second.len(), 90_000);
             assert!(second.iter().all(|&b| b == 0), "zeroed again");
             assert_eq!(spare(), 0, "in use, not spare");
             drop(second);
             // Larger than any spare one: another buffer, and both are kept.
-            let big = Scratch::zeroed(capacity + 1);
+            let big = Scratch::zeroed(capacity + 1).unwrap();
             assert!(big.iter().all(|&b| b == 0));
             drop(big);
             assert_eq!(spare(), 2);
             // Past the most a worker keeps: made and let go, never kept.
-            let huge = Scratch::zeroed(SPARE_MAX + 1);
+            let huge = Scratch::zeroed(SPARE_MAX + 1).unwrap();
             assert!(!huge.keep);
             drop(huge);
             assert_eq!(spare(), 2);
@@ -4635,12 +4875,17 @@ mod tests {
         .expect("the worker");
     }
 
+    #[test]
+    fn a_refused_staging_allocation_returns_an_ordered_queue_error() {
+        assert!(matches!(Scratch::zeroed(usize::MAX), Err(E_OUTOFMEMORY)));
+    }
+
     /// A worker keeps three spare buffers at most; the rest are let go at the
     /// end of their requests (the budget's own rules are tested above).
     #[test]
     fn a_worker_keeps_three_spare_buffers_at_most() {
         std::thread::spawn(|| {
-            let held: Vec<Scratch> = (0..SPARE_COUNT + 2).map(|_| Scratch::zeroed(70_000)).collect();
+            let held: Vec<Scratch> = (0..SPARE_COUNT + 2).map(|_| Scratch::zeroed(70_000).unwrap()).collect();
             drop(held);
             assert_eq!(SPARE.with_borrow(|s| s.0.len()), SPARE_COUNT);
         })

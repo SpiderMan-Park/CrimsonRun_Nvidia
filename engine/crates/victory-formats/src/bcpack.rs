@@ -548,19 +548,35 @@ impl Tables {
     }
 }
 
+/// Per-call lane state, strip records and history ring for the strip decoder.
+/// The immutable tables are shared; the working arrays have the same size for
+/// one block as for a whole texture. The ring is on the heap for BC6/BC7.
+pub fn scratch_bytes(bc: u8, destination_bytes: usize) -> Result<usize, Error> {
+    const fn workspace<Entry>(lanes: usize, record_bytes: usize) -> usize {
+        lanes * std::mem::size_of::<Lane>() + STRIP * record_bytes + HISTORY * std::mem::size_of::<Entry>()
+    }
+    let (block, scratch) = match bc {
+        1 => (8, workspace::<Bc1Entry>(BC1_WIDTHS.len(), BC1_WIDTHS.len())),
+        2 => (16, workspace::<Bc2Entry>(BC2_WIDTHS.len(), BC2_WIDTHS.len() * 2)),
+        3 => (16, workspace::<Bc3Entry>(BC3_WIDTHS.len(), BC3_WIDTHS.len() * 2)),
+        4 => (8, workspace::<Bc4Entry>(BC4_WIDTHS.len(), BC4_WIDTHS.len())),
+        5 => (16, workspace::<Bc5Entry>(BC5_WIDTHS.len(), BC5_WIDTHS.len() * 2)),
+        6 => (16, workspace::<(Bc6Ep, Bc6Ix)>(BC6_WIDTHS.len(), BC6_WIDTHS.len() * 2)),
+        7 => (16, workspace::<(Bc7Ep, Bc7Ix)>(BC7_WIDTHS.len(), BC7_WIDTHS.len() * 2)),
+        _ => return Err(Error("unsupported BC format")),
+    };
+    if destination_bytes == 0 || !destination_bytes.is_multiple_of(block) {
+        return Err(Error("destination is not a whole number of blocks"));
+    }
+    Ok(scratch)
+}
+
 /// Unpacks `src` (BC number `bc`, 1 through 7) into `dst`, whose length gives
 /// the block count. The stream carries no size: zero padding may follow the
 /// terminal lane states. Truncation, invalid states and nonzero tails are errors.
 /// On error, earlier strips may already have been written to `dst`.
 pub fn decode(bc: u8, src: &[u8], dst: &mut [u8], tables: &Tables) -> Result<(), Error> {
-    let block = match bc {
-        1 | 4 => 8,
-        2 | 3 | 5 | 6 | 7 => 16,
-        _ => return Err(Error("unsupported BC format")),
-    };
-    if dst.is_empty() || !dst.len().is_multiple_of(block) {
-        return Err(Error("destination is not a whole number of blocks"));
-    }
+    scratch_bytes(bc, dst.len())?;
     match bc {
         1 => decode_bc1(src, dst, tables),
         2 => decode_bc2(src, dst, tables),
@@ -1046,6 +1062,8 @@ fn decode_bc1(src: &[u8], dst: &mut [u8], t: &Tables) -> Result<(), Error> {
     Ok(())
 }
 
+type Bc2Entry = ([u8; 16], [u8; 6], [u8; 16]);
+
 /// BC2 has explicit 4-bit alpha, predicted with the endpoints, and an
 /// independent colour-index reference. Unlike BC3 it uses fifteen lanes.
 #[inline(never)]
@@ -1053,7 +1071,7 @@ fn decode_bc2(src: &[u8], dst: &mut [u8], t: &Tables) -> Result<(), Error> {
     let mut lanes = [Lane::new(dst.len() / 16 * 2); 15];
     let mut src_pos = 0;
     let mut strip_buf = [[0u8; 30]; STRIP];
-    let zero = ([0u8; 16], [0u8; 6], [0u8; 16]);
+    let zero = Bc2Entry::default();
     let mut history = [zero; HISTORY];
     let mut block_base = 0;
     for out_strip in dst.chunks_mut(STRIP * 16) {
@@ -2778,6 +2796,19 @@ mod tests {
                 _ => bc7(records, out, t),
             }
         }
+    }
+
+    #[test]
+    fn decoder_workspaces_cover_bc2_and_do_not_grow_with_the_output() {
+        for (bc, block) in [(1, 8), (2, 16), (3, 16), (4, 8), (5, 16), (6, 16), (7, 16)] {
+            let one = scratch_bytes(bc, block).unwrap();
+            assert!(one >= STRIP * 12 + HISTORY);
+            assert_eq!(scratch_bytes(bc, block * 65536), Ok(one));
+            assert!(scratch_bytes(bc, 0).is_err());
+            assert!(scratch_bytes(bc, block + 1).is_err());
+        }
+        assert_eq!(scratch_bytes(2, 16), Ok(15 * size_of::<Lane>() + STRIP * 30 + HISTORY * size_of::<Bc2Entry>()));
+        assert!(scratch_bytes(8, 16).is_err());
     }
 
     #[test]

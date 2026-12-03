@@ -32,14 +32,10 @@
 //!   time 33.3 ms: a fixed 30 Hz step for fast frames, delta time for slow
 //!   ones.
 //!
-//! So reporting a 120 Hz display alone changes nothing at 30 (divisor 4,
-//! 33,333 us). Here the two loads of the setting (`mov eax, [reg+210h]`)
-//! become `mov eax, rate ; nop`, so the title's frame time, interval and
-//! own limiter follow the rate asked for, and +0x2241fd0 returns the rate
-//! too (1000 for no limit), so the shortest step follows; the setting
-//! itself is left as it is. Each site's bytes, from the load to the store of the frame time, are
-//! compared before anything is written, by their length and BLAKE3 hash (no
-//! bytes of the title are kept here). If one site differs, none are changed.
+//! On 1.0.2.1 the selected rate still goes to the title's settings. The
+//! host's frame event paces rendering. The game and camera clocks clamp
+//! measured time to the engine's minimum and the selected long-frame ceiling.
+//! All selected sites are checked together before any bytes change.
 
 /// The switch: the interval in milliseconds our frame clock ticks at
 /// (`victory-gpu`'s `frame`), 0 for no wait at all. `None` if unset or
@@ -128,8 +124,12 @@ pub enum Kind {
     /// least 1/30 s however short the frame: at 60 frames a second the game
     /// ran at twice its speed (run fps-1, menus). For no limit, 1000.
     SimRate,
-    /// A verified relative reference to the long-frame ceiling.
+    /// A verified relative load of a simulation timing constant.
     StepLoad([u8; 8]),
+    /// Fixed machine code for a verified instruction window.
+    Fixed(&'static [u8]),
+    /// A constant or initialization site that must match before the patch runs.
+    Verify,
 }
 
 /// The three reads (game_scarlett_master.exe 1.0.2.1, image offsets).
@@ -169,6 +169,8 @@ pub const TIMERS: [usize; 7] = [0xa943788, 0x856c6b4, 0xabbef40, 0xa958358, 0xa9
 pub fn replacement(kind: Kind, rate: u32) -> Vec<u8> {
     match kind {
         Kind::StepLoad(bytes) => bytes.to_vec(),
+        Kind::Fixed(bytes) => bytes.to_vec(),
+        Kind::Verify => Vec::new(),
         // mov eax, rate ; nop
         Kind::Load => {
             let r = rate.to_le_bytes();
@@ -210,7 +212,9 @@ pub unsafe fn apply(base: usize, size: usize, rate: u32, sites: &[Site]) -> Vec<
         .iter()
         .zip(&instructions)
         .map(|(site, code)| {
-            if site.len < code.len() || site.at.checked_add(site.len).is_none_or(|end| end > size) {
+            if base == 0 || base.checked_add(size).is_none() || site.len == 0 || site.len < code.len()
+                || site.at.checked_add(site.len).is_none_or(|end| end > size)
+            {
                 return Patched::Failed("outside the image");
             }
             // SAFETY: the caller guarantees readability and stable mappings.
@@ -226,6 +230,7 @@ pub unsafe fn apply(base: usize, size: usize, rate: u32, sites: &[Site]) -> Vec<
     let mut permissions = Vec::with_capacity(sites.len() * 2);
     if results.iter().all(|&done| done == Patched::Done) {
         'sites: for (index, (site, code)) in sites.iter().zip(&instructions).enumerate() {
+            if code.is_empty() { continue; }
             let start = base + site.at;
             // Each instruction fits in at most two pages. Ask for one page
             // at a time because VirtualProtect returns only the first page's
@@ -244,6 +249,7 @@ pub unsafe fn apply(base: usize, size: usize, rate: u32, sites: &[Site]) -> Vec<
 
     if results.iter().all(|&done| done == Patched::Done) {
         for (site, code) in sites.iter().zip(&instructions) {
+            if code.is_empty() { continue; }
             let at = base + site.at;
             // SAFETY: every page of this instruction is writable and the
             // title has yet to start executing.
@@ -273,6 +279,7 @@ pub unsafe fn apply(base: usize, size: usize, rate: u32, sites: &[Site]) -> Vec<
     for (site, done) in sites.iter().zip(&results) {
         let offset = format_args!("{:#x}", site.at);
         match done {
+            Patched::Done if site.kind == Kind::Verify => tracing::debug!(site = %offset, "frame timing value verified"),
             Patched::Done => tracing::info!(site = %offset, kind = ?site.kind, rate, "frame rate: patched"),
             Patched::Differs => tracing::warn!(site = %offset, "frame rate: image bytes differ from the expected build"),
             Patched::Failed(why) => tracing::warn!(site = %offset, why, "frame rate: not patched"),
@@ -282,63 +289,118 @@ pub unsafe fn apply(base: usize, size: usize, rate: u32, sites: &[Site]) -> Vec<
     results
 }
 
-// Leonida / El1xr, via a917c54d. Use only the mildest ceiling.
-// A 30 FPS cap and an actual long frame are different things.
-const STEP_LOADS: [(usize, [u8; 4]); 2] = [
-    (0x2226045, [0xc5, 0xfa, 0x10, 0x1d]),
-    (0x2226833, [0xc5, 0xfa, 0x10, 0x05]),
-];
+// Leonida's 1.0.2.1 measured-step and script-counter changes. The build
+// identity is the BLAKE3 of the original game executable before mapping.
+const TIMING_BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+const TIMER_MIN: usize = 0x6847660;
+#[cfg(test)]
+const TIMER_NOMINAL: usize = 0x6849844;
 const STOCK_STEP: usize = 0x6159ec0;
 const STEP_100_MS: usize = 0x6159dfc;
 
-fn step_load(at: usize, op: [u8; 4], constant: usize) -> [u8; 8] {
-    let mut out = [0; 8];
-    out[..4].copy_from_slice(&op);
-    let displacement = i32::try_from(constant as i64 - (at + 8) as i64).expect("local frame constant");
-    out[4..].copy_from_slice(&displacement.to_le_bytes());
-    out
+const fn step_load(at: usize, op: [u8; 4], constant: usize) -> [u8; 8] {
+    let displacement = constant as i64 - (at as i64 + 8);
+    assert!(displacement >= i32::MIN as i64 && displacement <= i32::MAX as i64);
+    let [a, b, c, d] = (displacement as i32).to_le_bytes();
+    [op[0], op[1], op[2], op[3], a, b, c, d]
 }
 
-/// Apply Leonida's 100ms ceiling in memory only. Both constants and both
-/// consumers must match. The ordinary rate path handles restoration of permissions.
+// The complete original instructions are checked before redirecting their
+// displacements. The verifier-only sites never change protection or content.
+const MEASURED_TIMING: [Site; 5] = [
+    Site { at: TIMER_MIN, len: 4, kind: Kind::Verify, hash: "794c262800d28e2a756976d560610506f3366f0eb8c136889e568a7fac8f4656" },
+    // The timer starts at 1/30 s in the file. Initialization sets its minimum to 1/3000 s.
+    Site { at: 0x2226190, len: 10, kind: Kind::Verify, hash: "9dafd4612273a0f1f2e034c877720946f575e3d070a696224ae05987c2b54959" },
+    Site { at: 0x222605a, len: 8, kind: Kind::StepLoad(step_load(0x222605a, [0xc5, 0xfa, 0x10, 0x25], TIMER_MIN)),
+           hash: "efc127c981a3edef66c54fee2982f00b12c800a786470d1235b2fed348ffe540" },
+    Site { at: 0x2226854, len: 8, kind: Kind::StepLoad(step_load(0x2226854, [0xc5, 0xfa, 0x10, 0x0d], TIMER_MIN)),
+           hash: "ef9479cb6476566c651ab48821ee4069e034b2580dc07348fe113ffb52ea472a" },
+    // Fall through the title's QPC deadline wait and retain its timestamp update.
+    Site { at: 0x12062c, len: 6, kind: Kind::Fixed(&[0x90; 6]), hash: "419259a40906c162edfb2951eca59d922947f5ce152905283f2bed4ba329c6fc" },
+];
+
+const LONG_FRAMES: [Site; 4] = [
+    Site { at: STOCK_STEP, len: 4, kind: Kind::Verify, hash: "adcf5833a075f51f6c0a1ebe04e42e33d9a771b9c60a814a8331520588ff11a5" },
+    Site { at: STEP_100_MS, len: 4, kind: Kind::Verify, hash: "d0931db28ca8073fd39229bbd8ec73902d464c3aae730e4dc3f9f6a45dbb8f2d" },
+    Site { at: 0x2226045, len: 8, kind: Kind::StepLoad(step_load(0x2226045, [0xc5, 0xfa, 0x10, 0x1d], STEP_100_MS)),
+           hash: "9082fef7daab6499dd4d8af5691386f329c40f24da2ab8a0d11c38273c58578f" },
+    Site { at: 0x2226833, len: 8, kind: Kind::StepLoad(step_load(0x2226833, [0xc5, 0xfa, 0x10, 0x05], STEP_100_MS)),
+           hash: "8cc40686cc920d175364563ac65ba3b5f8a8775d86db6cf8e8f54c5ef34d055c" },
+];
+
+// At a nominal rate of 60 or higher the title halves a per-frame script count,
+// even when the card actually renders at 30 FPS. Its 40 FPS path is distinct.
+const SCRIPT_COUNTER: Site = Site {
+    at: 0x3eaf5d0,
+    len: 29,
+    kind: Kind::Fixed(&[0xb8, 59, 0, 0, 0, 0xc3]),
+    hash: "47103a63ebd576b24d1736833bd3e746c6e698d23b914d996c6031237dff640d",
+};
+
+/// The in-memory timing changes for this original executable and frame policy.
+pub fn timing_sites(hash: &str, rate: u32, long_frames: bool) -> Option<Vec<Site<'static>>> {
+    if hash != TIMING_BUILD { return None; }
+    let mut sites = SITES.to_vec();
+    sites.extend(MEASURED_TIMING);
+    if long_frames { sites.extend(LONG_FRAMES); }
+    if rate == 0 || rate >= 60 { sites.push(SCRIPT_COUNTER); }
+    Some(sites)
+}
+
+/// Installs the rate, game/camera clocks and optional ceiling as one transaction.
 ///
 /// # Safety
-/// As for [apply]. The caller first verified all three rate sites in this image.
+/// See [apply]. The hash identifies the original bytes used to map this image.
 #[cfg(windows)]
-pub unsafe fn allow_long_frames(base: usize, size: usize) -> bool {
-    if size < STOCK_STEP + 4 || base.checked_add(size).is_none() {
-        return false;
-    }
-    for (at, expected) in [(STOCK_STEP, 1.0f32 / 15.0), (STEP_100_MS, 0.1f32)] {
-        // SAFETY: constant is in the verified, mapped guest image.
-        if unsafe { ((base + at) as *const u32).read_unaligned() } != expected.to_bits() {
-            return false;
-        }
-    }
-    let hashes = STEP_LOADS.map(|(at, op)| blake3::hash(&step_load(at, op, STOCK_STEP)).to_hex());
-    let sites: [Site<'_>; 2] = std::array::from_fn(|i| {
-        let (at, op) = STEP_LOADS[i];
-        Site { at, kind: Kind::StepLoad(step_load(at, op, STEP_100_MS)), len: 8, hash: hashes[i].as_str() }
-    });
-    // SAFETY: same image and initialization phase as the rate change.
-    unsafe { apply(base, size, 100, &sites) }.into_iter().all(|r| r == Patched::Done)
+pub unsafe fn apply_timing(base: usize, size: usize, hash: &str, rate: u32, long_frames: bool) -> bool {
+    let Some(sites) = timing_sites(hash, rate, long_frames) else { return false };
+    // SAFETY: all checked windows belong to the image described by the caller.
+    unsafe { apply(base, size, rate, &sites) }.iter().all(|&result| result == Patched::Done)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn both_long_frame_loads_only_redirect_the_constant() {
-        for (at, op) in STEP_LOADS {
-            for target in [STOCK_STEP, STEP_100_MS] {
-                let bytes = step_load(at, op, target);
-                assert_eq!(bytes[..4], op);
-                let displacement = i32::from_le_bytes(bytes[4..].try_into().unwrap());
-                assert_eq!((at + 8) as i64 + i64::from(displacement), target as i64);
+    fn measured_timing_selects_one_group_for_the_known_build() {
+        assert!(timing_sites("other build", 60, true).is_none());
+        for (rate, guarded) in [(0, true), (30, false), (40, false), (60, true), (1000, true)] {
+            for long in [false, true] {
+                let sites = timing_sites(TIMING_BUILD, rate, long).unwrap();
+                assert_eq!(sites.iter().any(|s| s.at == SCRIPT_COUNTER.at), guarded);
+                assert_eq!(sites.iter().any(|s| s.at == STOCK_STEP), long);
+                for site in SITES.iter().chain(&MEASURED_TIMING) {
+                    assert_eq!(sites.iter().filter(|s| s.at == site.at).count(), 1);
+                }
             }
         }
     }
 
-    use super::*;
+    #[test]
+    fn measured_timing_signatures_match_the_original_targets_and_constants() {
+        for (sites, source, target) in [(&MEASURED_TIMING[..], TIMER_NOMINAL, TIMER_MIN),
+                                         (&LONG_FRAMES[..], STOCK_STEP, STEP_100_MS)] {
+            for site in sites {
+                if let Kind::StepLoad(after) = site.kind {
+                    let op = after[..4].try_into().unwrap();
+                    assert_eq!(blake3::hash(&step_load(site.at, op, source)).to_hex().as_str(), site.hash);
+                    assert_eq!(step_load(site.at, op, target), after);
+                }
+            }
+        }
+        // mov dword [rip + displacement], immediate: the initialization writes
+        // 1/3000 to the same timer field to which both loads were redirected.
+        let init = MEASURED_TIMING[1];
+        let displacement = i32::try_from(TIMER_MIN - (init.at + 10)).unwrap();
+        let bytes = [&[0xc7, 0x05][..], &displacement.to_le_bytes(), &(1.0f32 / 3000.0).to_le_bytes()].concat();
+        assert_eq!(blake3::hash(&bytes).to_hex().as_str(), init.hash);
+        for (site, value) in [(&MEASURED_TIMING[0], 1.0f32 / 30.0),
+                              (&LONG_FRAMES[0], 1.0f32 / 15.0), (&LONG_FRAMES[1], 0.1)] {
+            assert_eq!(blake3::hash(&value.to_le_bytes()).to_hex().as_str(), site.hash);
+        }
+        assert_eq!(blake3::hash(&[0x0f, 0x86, 0x85, 0, 0, 0]).to_hex().as_str(), MEASURED_TIMING[4].hash);
+    }
 
     #[test]
     fn intervals_and_rates() {
@@ -442,8 +504,14 @@ mod tests {
             assert!(matches!(done[3], Patched::Failed(_)));
             assert_eq!(std::slice::from_raw_parts(place.add(across_pages), bytes.len()), bytes);
             assert_eq!(std::slice::from_raw_parts(place.add(0x300), sim.len()), sim);
-            let done = apply(place as usize, 0x10000, 60, &[mine[0], mine[2]]);
-            assert_eq!(done, [Patched::Done; 2]);
+            // A missing timing constant blocks even the sites that match.
+            let constant = site(0x200, Kind::Verify, &bytes);
+            let done = apply(place as usize, 0x10000, 60, &[mine[0], constant]);
+            assert_eq!(done, [Patched::Withheld, Patched::Differs]);
+            assert_eq!(std::slice::from_raw_parts(place.add(across_pages), bytes.len()), bytes);
+            let constant = site(0x200, Kind::Verify, &other);
+            let done = apply(place as usize, 0x10000, 60, &[mine[0], mine[2], constant]);
+            assert_eq!(done, [Patched::Done; 3]);
             let after = std::slice::from_raw_parts(place.add(across_pages), bytes.len());
             assert_eq!(after[..6], replacement(Kind::Load, 60)[..]);
             assert_eq!(after[6..], bytes[6..]);

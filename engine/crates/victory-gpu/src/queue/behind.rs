@@ -670,7 +670,15 @@ impl Work for Job {
                 }
             }
         }
-        let jobs = jobs_of(queue as This, &lists);
+        let reclaim = crate::list::thin::reclaim();
+        let jobs = jobs_of(queue as This, &lists, reclaim);
+        if reclaim {
+            // Detach sees the complete ordered slice, including duplicate submissions.
+            // The lane lock serializes unfolds; pooled shells can then be reused.
+            for (r, &original) in recordings.iter().zip(&lists) {
+                r.return_back(original);
+            }
+        }
         // It stood for one submission not begun.
         let runs = jobs.iter().filter(|j| j.runs()).count() as u64;
         QUEUED.fetch_add(runs, Relaxed);
@@ -1064,7 +1072,7 @@ pub(super) fn submit(this: This, lists: &[This]) {
         room(before + 1);
         return;
     }
-    let jobs = jobs_of(this, lists);
+    let jobs = jobs_of(this, lists, false);
     let runs = jobs.iter().filter(|j| j.runs()).count() as u64;
     let before = QUEUED.fetch_add(runs, Relaxed);
     STATS[RUNS].fetch_add(runs, Relaxed);
@@ -1085,7 +1093,7 @@ fn room(queued: u64) {
 }
 
 /// What a submission of `lists` is in the line.
-fn jobs_of(this: This, lists: &[This]) -> Vec<Job> {
+fn jobs_of(this: This, lists: &[This], return_shell: bool) -> Vec<Job> {
     let queue = this as usize;
     // In one piece up to the first list that waits for a memory value, as
     // `super::submit_cut` runs them; the rest part by part.
@@ -1106,11 +1114,11 @@ fn jobs_of(this: This, lists: &[This]) -> Vec<Job> {
     });
     let mut jobs: Vec<Job> = Vec::new();
     if first > 0 {
-        let (taken, order) = crate::list::detach(&lists[..first]);
+        let (taken, order) = crate::list::detach_with(&lists[..first], return_shell);
         jobs.push(Job::Run(queue, taken, order));
     }
     if first < lists.len() {
-        for (waits, taken, order) in crate::list::detach_parts(&lists[first..]) {
+        for (waits, taken, order) in crate::list::detach_parts_with(&lists[first..], return_shell) {
             jobs.extend(waits.into_iter().map(|wait| Job::Value(queue, wait)));
             jobs.push(Job::Run(queue, taken, order));
         }

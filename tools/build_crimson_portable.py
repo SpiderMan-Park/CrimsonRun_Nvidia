@@ -161,7 +161,7 @@ def main():
     compressor = zlib.compressobj(level=9, wbits=-15)
     payload = compressor.compress(engine) + compressor.flush()
     (assets / "engine.deflate").write_bytes(payload)
-    (assets / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (assets / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"Embedded the executor in {len(payload):,} bytes.")
 
 

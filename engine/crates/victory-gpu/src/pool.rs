@@ -1199,6 +1199,12 @@ fn park_spares(pressure: bool, host_low: bool, critical: bool, shared_room: bool
 
 /// Bytes new parked blocks may take given DXGI `memory`, current parked-block
 /// bytes, optional caps, and host RAM / instant-commit status.
+///
+/// The physical RAM and instant-commit floors cap the headroom at what is
+/// left above them, not only stop parking once under them: as a yes/no gate,
+/// a pass with 1.0-1.5 GB of RAM free could still hand out about 2.5 GB of
+/// shared-budget headroom, taking the PC well under the floor before the next
+/// pass weighed it again (#180, an E_OUTOFMEMORY crash with available RAM at 0).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn park_shared_headroom(
     memory: Option<[u64; 4]>,
@@ -1214,13 +1220,17 @@ pub(crate) fn park_shared_headroom(
     if critical_commit {
         return 0;
     }
-    if phys_floor > 0 && phys_free.is_some_and(|free| free < phys_floor) {
-        return 0;
-    }
-    if commit_floor > 0 && instant_commit.is_some_and(|free| free < commit_floor) {
-        return 0;
-    }
     let mut headroom = u64::MAX;
+    if phys_floor > 0
+        && let Some(free) = phys_free
+    {
+        headroom = headroom.min(free.saturating_sub(phys_floor));
+    }
+    if commit_floor > 0
+        && let Some(free) = instant_commit
+    {
+        headroom = headroom.min(free.saturating_sub(commit_floor));
+    }
     if let Some([_, _, shared_budget, shared_used]) = memory
         && shared_budget > 0
     {
@@ -3950,7 +3960,23 @@ mod tests {
         // leaves 3,072 MB free (cap = 12,095 MB).
         let healthy = Some([22_162 * MB, 18_766 * MB, 15_167 * MB, 8_600 * MB]);
         assert_eq!(
+            park_shared_headroom(healthy, 3_008 * MB, None, None, Some(8_000 * MB), 1_024 * MB, Some(8_000 * MB), 2_048 * MB, false),
+            (15_167 - 3_072 - 8_600) * MB,
+        );
+        // RAM above the floor but under the shared headroom (#180): parking may
+        // take only what is left above the floor, not the whole 3,495 MB.
+        assert_eq!(
             park_shared_headroom(healthy, 3_008 * MB, None, None, Some(2_000 * MB), 1_024 * MB, Some(8_000 * MB), 2_048 * MB, false),
+            (2_000 - 1_024) * MB,
+        );
+        // Same for the instant commit floor.
+        assert_eq!(
+            park_shared_headroom(healthy, 3_008 * MB, None, None, Some(8_000 * MB), 1_024 * MB, Some(3_000 * MB), 2_048 * MB, false),
+            (3_000 - 2_048) * MB,
+        );
+        // A floor set to 0 turns that cap off.
+        assert_eq!(
+            park_shared_headroom(healthy, 3_008 * MB, None, None, Some(500 * MB), 0, Some(500 * MB), 0, false),
             (15_167 - 3_072 - 8_600) * MB,
         );
         // Once shared usage hits the reserve line (12,095 MB), no more parked blocks.

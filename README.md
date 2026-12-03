@@ -72,7 +72,7 @@
 
 两种模式都会扫描整个着色器包，复用兼容的缓存。暂停后再次开始，已完成的记录仍可复用。初次运行没有管线记录时，先进入一次 3D 场景。
 
-预热主要减少首次编译造成的卡顿。新场景仍可能需要新管线，部分着色器暂时无法转换。更新驱动或引擎后，部分缓存可能需要重建。重建缓存不会清除进度。
+预热完成后可以直接启动游戏。只更新启动器界面并在原目录启动，磁盘上的着色器和管线缓存会继续使用。游戏遇到新的管线时按需创建，下次预热会检查新增记录。更新显卡驱动、改变会影响编译的设置、更新引擎的着色器编译器或移动游戏目录时，部分缓存需要重新生成。图形缓存与存档独立保存。
 
 ## 存档与恢复
 
@@ -142,5 +142,5 @@ Start-Process .\target\release\crimsonrun.exe -ArgumentList '--check-offline-run
 ## 源码与许可
 
 - 启动器采用 [MIT](LICENSE)。融合引擎位于 [engine/](engine/)，采用 [GPL-3.0-or-later](engine/LICENSE)。
-- 引擎沿用 VIctory-NVIDIA 的模块名，整合 foxhound、Darner 和 Leonida 的相关实现。见[移植内容](engine/README.md)、[上游提交](engine/UPSTREAM.json)、[第三方说明](engine/THIRD_PARTY_NOTICES.md)和[作者名单](engine/CREDITS.md)。
+- 引擎整合 foxhound、Darner 和 Leonida 的图形与计时修复，流送和命令列表内存管理吸收了 OceanDrive 与 MiniVI 的改动。见[移植内容](engine/README.md)、[上游提交](engine/UPSTREAM.json)、[第三方说明](engine/THIRD_PARTY_NOTICES.md)和[作者名单](engine/CREDITS.md)。
 - [隐私说明](PRIVACY.md) · [贡献指南](CONTRIBUTING.md) · [更新日志](CHANGELOG.md)

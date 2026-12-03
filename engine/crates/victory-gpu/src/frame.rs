@@ -5,6 +5,7 @@
 //! kind never end on the same tick: the title polls the origin
 //! with "token on time-out" (starting its next frame at once) and is paced
 //! by a blocking wait for the flip before each present.
+//! With the cap off, each event completes without waiting for a tick.
 //!
 //! shortcut: event offsets are ignored (every event is at the tick); tie
 //! the clock to presentation if a title paces by them.
@@ -37,8 +38,7 @@ const SIXTIETH: Duration = Duration::from_micros(16_667);
 
 static TITLE_RATE_PATCH_FAILED: AtomicBool = AtomicBool::new(false);
 
-/// Leave the coupled millisecond override off when the loader could not
-/// patch all of the title's rate and simulation settings.
+/// Keep the title-requested pacing when its in-memory timing changes could not be installed.
 pub fn decline_coupled_interval() {
     TITLE_RATE_PATCH_FAILED.store(true, Ordering::Relaxed);
 }
@@ -46,9 +46,6 @@ pub fn decline_coupled_interval() {
 /// `VICTORY_FRAME_INTERVAL_MS`: the interval asked for in place of the
 /// title's (zero: no wait). Read once.
 fn asked() -> Option<Duration> {
-    if TITLE_RATE_PATCH_FAILED.load(Ordering::Relaxed) {
-        return None;
-    }
     static ASKED: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
     *ASKED.get_or_init(|| {
         let spec = std::env::var("VICTORY_FRAME_INTERVAL_MS").ok()?;
@@ -101,6 +98,14 @@ fn interval_override() -> Option<Duration> {
     })
 }
 
+/// A rejected timing patch must disable both input units together.
+fn configured_interval() -> Option<Duration> {
+    if TITLE_RATE_PATCH_FAILED.load(Ordering::Relaxed) {
+        return None;
+    }
+    asked().or_else(interval_override)
+}
+
 /// `VICTORY_FRAME_INTERVAL_DRAWS=<n>`: with `VICTORY_FRAME_INTERVAL_MS` or
 /// `_US`, the interval asked for only after a frame that ran `n` draws or
 /// more, and the title's own 33.3 ms after the others (from the start, and
@@ -151,7 +156,7 @@ pub(crate) fn frame_drew(draws: u64) {
     if draws != 0 {
         FIRST.call_once(|| println!("Crimson: first rendered frame."));
     }
-    let (Some(least), Some(fast)) = (interval_from_draws(), asked().or_else(interval_override)) else {
+    let (Some(least), Some(fast)) = (interval_from_draws(), configured_interval()) else {
         return;
     };
     // From the start as after many frames under the line: the opening.
@@ -170,8 +175,7 @@ pub(crate) fn frame_drew(draws: u64) {
     }
     // As a new interval set by the title: from now, after the last tick
     // handed out.
-    let first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
-    *c = Clock { start: Instant::now(), interval: wanted, first };
+    *c = Clock { start: Instant::now(), interval: wanted, first: last_tick() };
     tracing::info!(interval = ?wanted, draws, "frame interval by the frame's draws (VICTORY_FRAME_INTERVAL_DRAWS)");
 }
 
@@ -192,20 +196,16 @@ pub(crate) extern "system" fn set_interval(
     // VICTORY_FRAME_INTERVAL_MS first, then VICTORY_FRAME_INTERVAL_US.
     // The loader patches the title's own rate to the same interval, so its
     // limiter does not keep a 33.3 ms tick under a 1 ms clock.
-    let interval = asked().or_else(interval_override).unwrap_or(asked_by_title);
+    let interval = configured_interval().unwrap_or(asked_by_title);
     tracing::info!(?interval, title = ?asked_by_title, period, flags, "frame interval");
     // A new interval starts from now, after the last tick handed out.
-    let first = LAST
-        .iter()
-        .map(|t| t.load(Ordering::Relaxed))
-        .max()
-        .unwrap_or(0);
-    *clock() = Some(Clock {
-        start: Instant::now(),
-        interval,
-        first,
-    });
+    reset_clock(interval);
     S_OK
+}
+
+fn reset_clock(interval: Duration) {
+    let mut clock = clock();
+    *clock = Some(Clock { start: Instant::now(), interval, first: last_tick() });
 }
 
 /// Device method: events are scheduled at every tick.
@@ -234,6 +234,10 @@ pub(crate) fn test_advance() {
 /// wait for it ended on.
 static LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
+fn last_tick() -> u64 {
+    LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0)
+}
+
 fn last(kind: u32) -> &'static AtomicU64 {
     &LAST[(kind as usize).min(LAST.len() - 1)]
 }
@@ -245,16 +249,17 @@ fn next_tick(kind: u32) -> (u64, Duration) {
     let mut clock = clock();
     let c = clock.get_or_insert_with(|| Clock {
         start: Instant::now(),
-        interval: asked().or_else(interval_override).unwrap_or(SIXTIETH),
+        interval: configured_interval().unwrap_or(SIXTIETH),
         first: 0,
     });
     if c.interval.is_zero() {
         // No wait: every wait ends at once, on a tick of its own.
-        let tick = last(kind).load(Ordering::Relaxed) + 1;
-        return (tick, Duration::ZERO);
+        // Allocate the token here while the clock is locked. Concurrent polls
+        // must not observe the same tick before wait() completes on another thread.
+        return (last(kind).fetch_add(1, Ordering::Relaxed) + 1, Duration::ZERO);
     }
     let elapsed = c.start.elapsed().as_nanos();
-    let interval = c.interval.as_nanos().max(1);
+    let interval = c.interval.as_nanos();
     let tick =
         (c.first + (elapsed / interval + 1) as u64).max(last(kind).load(Ordering::Relaxed) + 1);
     let at = u128::from(tick - c.first) * interval;
@@ -558,5 +563,24 @@ mod tests {
         // Even when a flip wait begins on the tick another just ended on.
         let (tick, _) = next_tick(FLIP);
         assert!(tick > flips[3]);
+
+        // None makes the event immediately available even for a poll. Each origin wait still gives a new token.
+        reset_clock(Duration::ZERO);
+        let list = std::ptr::null();
+        assert_eq!(wait(null, ORIGIN, 0, list, 0, &mut token), S_OK);
+        let first_uncapped = token;
+        assert_eq!(wait(null, FLIP, 0, list, 0, &mut token), S_OK);
+        assert_eq!(token, first_uncapped);
+        assert_eq!(wait(null, ORIGIN, 0, list, 0, &mut token), S_OK);
+        assert_eq!(token, first_uncapped + 1);
+        let a = next_tick(FLIP);
+        let b = next_tick(FLIP);
+        assert_eq!(a.1, Duration::ZERO);
+        assert_eq!(b, (a.0 + 1, Duration::ZERO));
+
+        // Changing back to the title's cap resumes waits from the most recent event.
+        assert_eq!(set_interval(null, null, 60_000, 3, 0), S_OK);
+        assert_eq!(wait(null, FLIP, 0, list, 0, &mut token), TIMEOUT);
+        assert!(next_tick(FLIP).0 > flips[3]);
     }
 }

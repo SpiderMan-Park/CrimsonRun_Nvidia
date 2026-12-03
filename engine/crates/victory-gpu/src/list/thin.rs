@@ -40,6 +40,13 @@ use windows::Win32::Graphics::Direct3D12::D3D12_VIEWPORT;
 /// Words after which a stream is handed to the translating threads.
 const CHUNK: usize = 1024;
 
+/// Return a closed recording's detached shell as soon as the queue has taken
+/// its host lists. At zero the front retains the shell until its reset or release.
+pub(crate) fn reclaim() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_THIN_RECLAIM").is_none_or(|v| v != "0"))
+}
+
 /// Whether list calls are only written down (`VICTORY_THIN=1`; needs the line
 /// of submissions, which it turns on).
 pub(crate) fn on() -> bool {
@@ -351,6 +358,31 @@ impl Recording {
         held(&self.inner).back as This
     }
 
+    /// When the lane has detached this private shell, the host submission owns
+    /// its resources and the shell can be reused. A repeated entry in the same
+    /// batch can only return it once.
+    fn take_detached_back(&self, submitted: This) -> Option<usize> {
+        let mut inner = held(&self.inner);
+        if !inner.closed || submitted.is_null() || inner.back != submitted as usize {
+            return None;
+        }
+        #[cfg(windows)]
+        {
+            // SAFETY: this is the recording's closed shell, under its lock, on the lane.
+            let list = unsafe { &*submitted.cast::<List>() };
+            if list.host.is_some() || !list.earlier.is_empty() || !list.gate.is_empty() {
+                return None;
+            }
+        }
+        Some(std::mem::take(&mut inner.back))
+    }
+
+    pub(crate) fn return_back(&self, submitted: This) {
+        if let Some(back) = self.take_detached_back(submitted) {
+            recycle_back(&BACKS, back);
+        }
+    }
+
     /// Translates what there is.
     fn run(&self) {
         loop {
@@ -448,6 +480,47 @@ impl Recording {
     }
 }
 
+/// Maximum idle closed backing lists retained in [`BACKS`].
+const BACKS_CAP: usize = 512;
+
+/// Reclaims an overflow backing `List` shell (`refs == 0`, allocated via
+/// `Box::into_raw` in [`back_list`]), returning any warm `HostList`s to
+/// `list::IDLE` before dropping the `Box<List>`.
+///
+/// # Safety
+/// `back` must be a valid pointer previously returned by `Box::into_raw` on a
+/// `Box<List>` with unique ownership (never exposed to the title).
+unsafe fn reclaim_back(back: usize) {
+    // `back_list()` constructs `List` via `Box::into_raw` (leaving COM `refs == 0`),
+    // so `object::release_boxed` would underflow-bail and permanently leak the
+    // `Box<List>` + `HostList` + VRAM buffers.
+    super::VALUE_WAITS.lock().unwrap_or_else(|e| e.into_inner()).retain(|&(list, _)| list != back);
+    let mut boxed = unsafe { Box::from_raw(back as *mut List) };
+    #[cfg(windows)]
+    {
+        if let Some(host) = boxed.host.take() {
+            super::return_idle_host(host);
+        }
+        for part in std::mem::take(&mut boxed.earlier) {
+            super::return_idle_host(part.host);
+        }
+    }
+    drop(boxed);
+}
+
+/// Returns a closed backing `List` shell to [`BACKS`], or reclaims it directly
+/// when [`BACKS`] is at [`BACKS_CAP`].
+fn recycle_back(pool: &Mutex<Vec<usize>>, back: usize) {
+    let mut backs = held(pool);
+    if backs.len() < BACKS_CAP {
+        backs.push(back);
+        return;
+    }
+    drop(backs);
+    // SAFETY: `back` came from `back_list()` via `Box::into_raw` and is uniquely owned here.
+    unsafe { reclaim_back(back) };
+}
+
 impl Drop for Recording {
     fn drop(&mut self) {
         let inner = self.inner.get_mut().unwrap_or_else(|e| e.into_inner());
@@ -458,7 +531,14 @@ impl Drop for Recording {
                 STATS[3].fetch_add(1, Relaxed);
                 super::close(inner.back as This);
             }
-            held(&BACKS).push(inner.back);
+            let back = std::mem::take(&mut inner.back);
+            if reclaim() && self.abandoned.load(Acquire) {
+                // Its partial commands never reached the queue. Release the held
+                // upload resources instead of pinning them in a pooled shell.
+                unsafe { reclaim_back(back) };
+            } else {
+                recycle_back(&BACKS, back);
+            }
         }
     }
 }
@@ -473,21 +553,16 @@ fn give_back(streams: Vec<Vec<u64>>) {
     }
 }
 
-/// A list of ours, closed (in the tests: none).
-#[cfg(test)]
-fn back_list(_kind: u32) -> This {
-    std::ptr::NonNull::<u64>::dangling().as_ptr().cast_const().cast()
-}
-
-/// A list of ours, closed.
-#[cfg(not(test))]
+/// A private list, closed until its first reset.
 fn back_list(kind: u32) -> This {
     if let Some(back) = held(&BACKS).pop() {
         // SAFETY: a list of ours nobody uses.
         unsafe { (*(back as *mut List)).kind = kind };
         return back as This;
     }
-    let list: This = Box::into_raw(super::boxed(kind, std::ptr::null(), false)).cast_const().cast();
+    // The tests translate into a log instead of a D3D12 device, but exercise
+    // the same allocated shell, ownership transfer and pool.
+    let list: This = Box::into_raw(super::boxed(kind, std::ptr::null(), cfg!(test))).cast_const().cast();
     super::close(list);
     list
 }
@@ -1691,5 +1766,29 @@ mod tests {
         std::hint::black_box(&mut slot)[1] = 99;
         assert_eq!(kept[1], 2);
         assert_eq!(record(0), [0; RECORD]);
+    }
+    #[test]
+    fn return_back_is_idempotent_and_reclaim_back_handles_refs_zero() {
+        let recording = Recording::new(0);
+        let shell = Box::into_raw(super::super::boxed(0, std::ptr::null(), true)) as usize;
+        held(&recording.inner).back = shell;
+        assert_eq!(recording.take_detached_back(shell as This), None);
+        held(&recording.inner).closed = true;
+        assert_eq!(recording.take_detached_back(std::ptr::null()), None);
+        let returned = recording.take_detached_back(shell as This).unwrap();
+        assert_eq!(returned, shell);
+        assert_eq!(recording.take_detached_back(shell as This), None);
+
+        // A full pool keeps its bounds and destroys the overflow shell even
+        // with zero COM references. No global pool is shared with other tests.
+        let pool = Mutex::new(vec![0; BACKS_CAP - 1]);
+        recycle_back(&pool, returned);
+        assert_eq!(held(&pool).last(), Some(&shell));
+        let extra = Box::into_raw(super::super::boxed(0, std::ptr::null(), true)) as usize;
+        recycle_back(&pool, extra);
+        assert_eq!(held(&pool).len(), BACKS_CAP);
+        let last = held(&pool).pop().unwrap();
+        // SAFETY: this local pool retained the first private boxed list.
+        unsafe { reclaim_back(last) };
     }
 }

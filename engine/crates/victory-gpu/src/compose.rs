@@ -333,10 +333,8 @@ impl Composer {
     }
 }
 
-/// Select a legal float-sampled view of a display plane, preserving a typed
-/// resource's format. Typeless resources use the corresponding display type.
-/// sRGB planes are read as plain UNORM: the bytes go to the screen as they
-/// are, as a one-plane present's copy does, not decoded to linear first.
+/// Select the compositor's sampled format. For 8-bit sRGB display planes a
+/// UNORM view preserves the display-encoded values, matching a one-plane copy.
 pub(crate) fn view(d: &D3D12_RESOURCE_DESC) -> Option<DXGI_FORMAT> {
     if d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
         || d.DepthOrArraySize != 1
@@ -601,10 +599,9 @@ mod tests {
         for (storage, expected) in [
             (DXGI_FORMAT_B8G8R8X8_TYPELESS, DXGI_FORMAT_B8G8R8X8_UNORM),
             (DXGI_FORMAT_B8G8R8X8_UNORM, DXGI_FORMAT_B8G8R8X8_UNORM),
-            (
-                DXGI_FORMAT_B8G8R8X8_UNORM_SRGB,
-                DXGI_FORMAT_B8G8R8X8_UNORM_SRGB,
-            ),
+            (DXGI_FORMAT_B8G8R8X8_UNORM_SRGB, DXGI_FORMAT_B8G8R8X8_UNORM),
+            (DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, DXGI_FORMAT_B8G8R8A8_UNORM),
+            (DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM),
         ] {
             let desc = D3D12_RESOURCE_DESC {
                 Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
