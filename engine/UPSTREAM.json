@@ -217,7 +217,7 @@
         "revision": "0c7679d652be4771b3664487937645c843489b28",
         "source": "https://git.gtahub.st/github/Androtim--MiniVI/commit/0c7679d652be4771b3664487937645c843489b28",
         "author": "Androtim",
-        "change": "Extend Crimson root bindings to compute and the input assembler. Invalidate each recording and indirect or external state change."
+        "change": "Skip repeated graphics and compute root views and input-assembler bindings. Send constant blocks directly by default; GPU command-recording tests found no gain from comparing them. Invalidate tracking on recording and indirect or external state changes."
       },
       {
         "revision": "21fcafdc00cfed4563ca08f2d4af9aeee8d166a1",

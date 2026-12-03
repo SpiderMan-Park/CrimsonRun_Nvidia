@@ -3150,15 +3150,14 @@ impl State {
                     self.user.clear();
                     self.user.extend_from_slice(values);
                 }
-                // (`VICTORY_ROOT_ARG_SKIP=1`: not when the list holds these
-                // very dwords there already.)
-                let skip = crate::root_args::on() && !self.root_args[usize::from(compute)].constants(param, values);
-                // SAFETY: an open list; `values` covers the parameter.
-                unsafe {
-                    if compute {
-                        l.SetComputeRoot32BitConstants(param, dwords, values.as_ptr().cast(), 0);
-                    } else if !skip {
-                        l.SetGraphicsRoot32BitConstants(param, dwords, values.as_ptr().cast(), 0);
+                if !crate::root_args::measure_bindings() || self.root_args[usize::from(compute)].constants(param, values) {
+                    // SAFETY: an open list; `values` covers the parameter.
+                    unsafe {
+                        if compute {
+                            l.SetComputeRoot32BitConstants(param, dwords, values.as_ptr().cast(), 0);
+                        } else {
+                            l.SetGraphicsRoot32BitConstants(param, dwords, values.as_ptr().cast(), 0);
+                        }
                     }
                 }
             }
@@ -5430,7 +5429,7 @@ impl State {
                 once!(pipeline = p.name, "a dispatch counted in threads that is not the structure builder's");
             }
             if let Some((param, word)) = compute_word(p, victory_shader::emit::USER_DISPATCH_THREADS_X)
-                && (!crate::root_args::on() || self.root_args[1].constant_word(param, word as usize, threads[0]))
+                && (!crate::root_args::measure_bindings() || self.root_args[1].constant_word(param, word as usize, threads[0]))
             {
                 // SAFETY: an open list; the root signature has the word.
                 unsafe { list.list.SetComputeRoot32BitConstant(param, threads[0], word) };

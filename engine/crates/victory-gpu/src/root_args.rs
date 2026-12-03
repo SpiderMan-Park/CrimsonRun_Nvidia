@@ -1,7 +1,9 @@
 //! Skip duplicate D3D12 root and input-assembler bindings in a command list.
 //! Graphics and compute root signatures have separate state. Resetting a
 //! command list or emitting commands outside the tracked path invalidates it.
-//! `VICTORY_ROOT_ARG_SKIP=0` disables this optimization; `=1` records counts.
+//! `VICTORY_ROOT_ARG_SKIP=0` disables filtering. `=1` also measures root
+//! calls and tries filtering multiword constants. Normal play emits constants
+//! directly and filters views and input-assembler bindings.
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -11,7 +13,7 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_ROOT_ARG_SKIP").is_none_or(|v| v != "0"))
 }
 
-fn measuring() -> bool {
+pub(crate) fn measure_bindings() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_ROOT_ARG_SKIP").is_some_and(|v| v == "1"))
 }
@@ -86,6 +88,12 @@ impl RootArgs {
     pub(crate) fn constants(&mut self, param: u32, values: &[u32]) -> bool {
         count(CONSTANTS_ASKED);
         let Some(bit) = 1u64.checked_shl(param) else { return true };
+        if values.len() == 1 {
+            // A single DWORD is cheaper to emit. It overwrites the first word
+            // of any longer block previously tracked at the same parameter.
+            self.valid_constants &= !bit;
+            return true;
+        }
         let i = param as usize;
         if self.valid_constants & bit != 0 && self.constants[i].as_slice() == values {
             count(CONSTANTS_LEFT_OUT);
@@ -133,14 +141,14 @@ const VIEWS_LEFT_OUT: usize = 3;
 static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 fn count(which: usize) {
-    if measuring() {
+    if measure_bindings() {
         COUNTS[which].fetch_add(1, Relaxed);
     }
 }
 
 /// The 600-frame line: called at each graphics bind with the switch on.
 pub(crate) fn report() {
-    if !measuring() {
+    if !measure_bindings() {
         return;
     }
     static FROM: AtomicU64 = AtomicU64::new(u64::MAX);
@@ -209,6 +217,17 @@ mod tests {
         // The same value of another kind at a parameter is set.
         assert!(held.view(3, Kind::Table, 0x1100));
         assert!(!held.view(3, Kind::Table, 0x1100));
+    }
+
+    #[test]
+    fn a_single_word_write_invalidates_an_earlier_constant_block() {
+        let mut held = RootArgs::default();
+        assert!(held.constants(0, &[7, 8]));
+        assert!(!held.constants(0, &[7, 8]));
+        assert!(held.constants(0, &[9]));
+        assert!(held.constants(0, &[9]));
+        assert!(held.constants(0, &[7, 8]));
+        assert!(!held.constants(0, &[7, 8]));
     }
 
     #[test]
