@@ -1,9 +1,10 @@
 # Crimson D3D12 运行引擎
 
-代码按 GPL-3.0-or-later 提供。保留原作者版权及上游模块名。见 [LICENSE](LICENSE)、[第三方说明](THIRD_PARTY_NOTICES.md) 和 [Darner 作者名单](CREDITS.md)。上游版本固定在 [UPSTREAM.json](UPSTREAM.json)。本次上游核对时间为北京时间 2026-12-03 10:04。下表保留引擎基底的版本，后续移植逐项记录在清单的 `patches` 中。
+代码按 GPL-3.0-or-later 提供。保留原作者版权及上游模块名。见 [LICENSE](LICENSE)、[第三方说明](THIRD_PARTY_NOTICES.md) 和 [Darner 作者名单](CREDITS.md)。引擎基底版本于北京时间 2026-12-03 10:04 核对，后续移植的来源和提交记录在 [UPSTREAM.json](UPSTREAM.json) 的 `patches` 中。
 
 | 项目 | 核对的版本 | 合入内容 |
 | --- | --- | --- |
+| VI-BR-PORT | [1659af6a](https://git.gtahub.st/github/edsuuu--VI-BR-PORT/src/commit/1659af6a043d1cc02ca22a45cf66f27e8af6cfc4) | 单流三角形几何着色器的 DXIL 转换与 D3D12 管线绑定，以及分支内读取标量掩码时保留非活动线程位的修复 |
 | VIctory-NVIDIA | [b97efa76](https://git.gtahub.st/github/trustno1-coder--VIctory-NVIDIA/src/commit/b97efa7676fd67da32f7a4e55cf846034b6c117c) | 运行时基底，D3D12 渲染、资源提交、DXGI 预算和缓存 |
 | foxhound | [4114bdcc](https://git.gtahub.st/github/readmet3xt-lab--foxhound/src/commit/4114bdccdae9b98bcd95d991dd0c193a959fd694) | 从 94c3c5f 起移植 NVIDIA 浮点运算及有符号零处理、缓存区分和硬件对照测试。加入 0.8.3 按内存与提交上限切换预取预算的规则，保留小内存主机的固定安全线。0.8.3.1 更新小屏适配，CrimsonRun 按显示器可用区域及 DPI 缩小窗口并允许滚动 |
 | Leonida | [40ac0418](https://git.gtahub.st/github/ubiquitarianism--leonida/src/commit/40ac04183322840c953fc120eb9bcba9b6cfb7f5) | 从 f37c4a8 起移植逐帧和逐管线等待时间核算、并发等待回归测试与场景比例。接入反射历史与透明表面的亮度限制、移位加法进位、转换饱和、着色器循环计数器的确定性顺序，以及长帧的游戏计时修正 |

@@ -5,6 +5,24 @@
     "origin": "https://git.gtahub.st/github/Marvisak--VIctory/commit/9c58a1c35a384552bde9b4c9b169731f282a15a1",
     "change": "Read the game's shader-pack pipeline descriptions and use the same pipeline decoder and journal as the renderer."
   },
+  "viBrPort": {
+    "source": "https://git.gtahub.st/github/edsuuu--VI-BR-PORT",
+    "head": "1659af6a043d1cc02ca22a45cf66f27e8af6cfc4",
+    "patches": [
+      {
+        "revision": "535de92e666c2853c8617a72db3d44f3dda05e39",
+        "source": "https://git.gtahub.st/github/edsuuu--VI-BR-PORT/pulls/23",
+        "author": "nativ69",
+        "change": "Translate native single-stream triangle geometry programs and bind their DXIL in D3D12 graphics pipelines."
+      },
+      {
+        "revision": "9055f680b78dca473c4cb5b384bc7bc10bfd49f4",
+        "source": "https://git.gtahub.st/github/edsuuu--VI-BR-PORT/pulls/17",
+        "author": "nativ69",
+        "change": "Recover scalar bitwise mask words when inactive lanes also contribute to the value."
+      }
+    ]
+  },
   "fox": {
     "source": "https://git.gtahub.st/github/readmet3xt-lab--foxhound",
     "head": "4114bdccdae9b98bcd95d991dd0c193a959fd694",

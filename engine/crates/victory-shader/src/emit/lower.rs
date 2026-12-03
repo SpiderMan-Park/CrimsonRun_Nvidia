@@ -468,6 +468,8 @@ struct Lower<'a> {
     readers: OnceCell<HashMap<Value, Vec<&'a Inst>>>,
     exports: HashMap<Site, &'a Export>,
     interps: HashMap<Site, &'a Interp>,
+    /// Native geometry output ring for the vertex being emitted.
+    geometry_values: Vec<Option<Value>>,
     /// Inputs declared at center that are also evaluated at centroid.
     centroid_inputs: HashSet<usize>,
     handles: HashMap<(usize, Site, u8, bool, (u32, u32)), V>,
@@ -1421,6 +1423,12 @@ impl<'a> Lower<'a> {
         let mut s = Shader::new(x.native.stage == HwStage::Ps);
         s.inputs = x.inputs.clone();
         s.outputs = x.outputs.clone();
+        let geometry_values = if let StageIo::Gs(gs) = &x.native.io {
+            s.geometry = Some(super::shader::Geometry { max_vertices: gs.max_vertices });
+            vec![None; gs.vertex_stride as usize]
+        } else {
+            Vec::new()
+        };
         // The console's early depth test, where it asks for one and the
         // switch is on (`VICTORY_EARLY_DEPTH`).
         if let StageIo::Ps { db_shader_control, .. } = &x.native.io
@@ -1821,6 +1829,7 @@ impl<'a> Lower<'a> {
             numbers: OnceCell::new(),
             readers: OnceCell::new(),
             exports: x.io.exports.iter().map(|e| (e.site, e)).collect(),
+            geometry_values,
             interps: {
                 let mut m: HashMap<Site, &Interp> = x.io.interps.iter().map(|(s, i)| (*s, i)).collect();
                 // A first half whose result is also read as data (an f16 second half keeps
@@ -2756,6 +2765,9 @@ impl<'a> Lower<'a> {
             self.tail[b] = Some(self.cur);
         }
         self.fill_phis()?;
+        if self.s.geometry.is_some() && self.s.flags & flags::WAVE_OPS != 0 {
+            return Err(unsupported(0, "a wave operation in a native geometry shader"));
+        }
         #[cfg(test)]
         if let Some(inspect) = tests::INSPECT_OFFSETS.take() {
             inspect(&self.s.m);
@@ -3096,6 +3108,10 @@ impl<'a> Lower<'a> {
 
     /// An input element's channel as declared (16-bit ones as 32-bit floats).
     fn load_any_input(&mut self, id: usize, col: u8) -> Val {
+        self.load_input_at(id, col, None)
+    }
+
+    fn load_input_at(&mut self, id: usize, col: u8, vertex: Option<u8>) -> Val {
         let e = &mut self.s.inputs[id];
         e.usage |= 1 << col;
         let (int, bit) = (e.comp != 9, e.comp == 1);
@@ -3114,11 +3130,15 @@ impl<'a> Lower<'a> {
             ".f32"
         };
         let entry = self.s.entry;
+        // Create the vertex index last to preserve existing shaders' constant IDs.
         let args = [
             self.s.m.i32(id as u32),
             self.s.m.i32(0),
             self.s.m.i8(col),
-            self.s.m.undef(self.s.t.i32),
+            match vertex {
+                Some(n) => self.s.m.i32(u32::from(n)),
+                None => self.s.m.undef(self.s.t.i32),
+            },
         ];
         let v = self.s.op(
             entry,
@@ -4161,6 +4181,27 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
+    /// A scalar bitwise mask can be read as data without balloting the result:
+    /// its operands already give the complete dwords, including lanes elsewhere.
+    fn scalar_mask_dword(&mut self, block: usize, lo: Value, word: Value) -> Option<V> {
+        let inst = self.x.p.blocks[block].insts.iter().find(|i| i.writes.iter().any(|w| w.1 == lo))?;
+        let name = inst.name().strip_prefix("s_")?;
+        let op = name.strip_suffix("_b32").or_else(|| name.strip_suffix("_b64"))?;
+        if !matches!(op, "mov" | "not" | "and" | "or" | "xor" | "andn2" | "orn2" | "nand" | "nor" | "xnor") {
+            return None;
+        }
+        let at = if block == self.cur_ir { self.cur } else { self.tail[block]? };
+        let (saved_block, saved_ir) = (self.cur, self.cur_ir);
+        self.cur = at;
+        self.cur_ir = block;
+        let lowered = self.sop(inst, true).is_ok();
+        (self.cur, self.cur_ir) = (saved_block, saved_ir);
+        match self.vals.get(&word) {
+            Some(&Val::I32(x)) if lowered => Some(x),
+            _ => None,
+        }
+    }
+
     /// A dword of a lane mask as a number: the ballot of the lanes' bits,
     /// taken in the block that writes the mask (see [`MaskData`]).
     fn mask_dword(&mut self, v: Value) -> Result<V, Why> {
@@ -4176,6 +4217,11 @@ impl<'a> Lower<'a> {
         let whole = self.exchange.is_some() && !self.local && made.is_none_or(|b| self.all_lanes(b))
             || self.every_lane.as_ref().is_some_and(|all| made.is_none_or(|b| all.get(b).copied().unwrap_or(false)));
         if !self.x.st.active.contains(&lo) && !whole {
+            if super::SCALAR_MASK_RETRY.get() && self.mask_data == MaskData::Console && !self.local
+                && let Some(x) = made.and_then(|b| self.scalar_mask_dword(b, lo, v))
+            {
+                return Ok(x);
+            }
             if self.exchange.is_some() && !self.local {
                 need(made.unwrap_or(0));
             }
@@ -6870,6 +6916,9 @@ impl<'a> Lower<'a> {
     fn inst(&mut self, b: usize, i: usize) -> Result<(), Stop> {
         let inst: &'a Inst = &self.x.p.blocks[b].insts[i];
         let offset = inst.machine.offset;
+        if let Some(op) = self.x.p.geometry.as_ref().and_then(|g| g.ops.get(&offset)) {
+            return self.geometry(inst, op).map_err(|why| unsupported(offset, why));
+        }
         // A lifted query's leftovers: a constant, or one of its getters.
         if let Some(&val) = self.rq.dead_sites.get(&(b, i)) {
             let k = self.s.m.i32(val);
@@ -6989,7 +7038,7 @@ impl<'a> Lower<'a> {
             self.memory_fence();
         }
         let r = match &inst.fields {
-            Fields::Sop { .. } => self.sop(inst),
+            Fields::Sop { .. } => self.sop(inst, false),
             Fields::Sopp { .. } if name == "s_barrier" && self.no_barrier.contains(&b) => Ok(()),
             Fields::Sopp { .. } if name == "s_barrier" => {
                 self.flush_block_marks();
@@ -7200,7 +7249,7 @@ impl<'a> Lower<'a> {
         v.is_some_and(|v| self.x.st.masks.contains_key(&v))
     }
 
-    fn sop(&mut self, inst: &Inst) -> Result<(), Why> {
+    fn sop(&mut self, inst: &Inst, scalar_mask: bool) -> Result<(), Why> {
         let Fields::Sop { dst, src, imm } = &inst.fields else {
             unreachable!()
         };
@@ -7211,7 +7260,7 @@ impl<'a> Lower<'a> {
             _ => None,
         };
         let lo = dst_code.and_then(|c| inst.write(Reg::S(c)));
-        if inst.write(Reg::S(EXEC)).is_some() || self.is_mask(lo) {
+        if inst.write(Reg::S(EXEC)).is_some() || !scalar_mask && self.is_mask(lo) {
             return Err(LANE_MASK);
         }
         if matches!(
@@ -14366,6 +14415,71 @@ impl<'a> Lower<'a> {
         let lost_squared = self.s.m.bin(c, Bin::Mul, lost, lost);
         let loss = self.s.m.bin(c, Bin::Mul, weight, lost_squared);
         Ok(self.s.m.bin(c, Bin::Sub, one, loss))
+    }
+
+    fn geometry(&mut self, inst: &Inst, op: &crate::geometry::Op) -> Result<(), Why> {
+        use crate::geometry::Op;
+        match op {
+            Op::Read { vertex, words } => {
+                let Fields::Ds { dst: Some(Operand::Vector { reg, .. }), .. } = inst.fields else {
+                    return Err("a geometry input destination");
+                };
+                for (k, &word) in (0u16..).zip(words) {
+                    let row = u8::try_from(word / 4).map_err(|_| "a geometry input row")?;
+                    let Some((id, col)) = self.find_input(row, (word % 4) as u8) else {
+                        return Err("a geometry input the signature lacks");
+                    };
+                    let value = self.load_input_at(id, col, Some(*vertex));
+                    let dst = reg.checked_add(k).ok_or("a geometry input destination")?;
+                    self.set(inst.write(Reg::V(dst)), value);
+                }
+            }
+            Op::Write(words) => {
+                for &(word, value) in words {
+                    self.geometry_values[word as usize] = Some(value);
+                }
+            }
+            Op::Emit { cut } => {
+                let StageIo::Gs(gs) = &self.x.native.io else {
+                    return Err("geometry output metadata");
+                };
+                for id in 0..self.s.outputs.len() {
+                    let e = &self.s.outputs[id];
+                    let slot = if e.kind == 3 {
+                        0
+                    } else {
+                        let param = gs.outputs.iter().find(|o| Some(u32::from(o.row)) == e.row)
+                            .ok_or("a geometry output the stage data lacks")?;
+                        (usize::from(param.param) + 1) * 4
+                    };
+                    let (start, cols, float) = (e.col, e.cols, e.comp == 9);
+                    for col in 0..cols {
+                        let word = slot + usize::from(start + col);
+                        let value = self.geometry_values.get(word).copied().flatten()
+                            .ok_or("an unwritten geometry output")?;
+                        let x = self.i32_of(value)?;
+                        let (name, x) = if float {
+                            ("storeOutput.f32", self.as_float(x))
+                        } else {
+                            ("storeOutput.i32", x)
+                        };
+                        self.s.outputs[id].usage |= 1 << col;
+                        let args = [self.s.m.i32(id as u32), self.s.m.i32(0), self.s.m.i8(col), x];
+                        self.s.op(self.cur, name, Attr::NoUnwind, self.s.t.void, 5, &args);
+                    }
+                }
+                self.geometry_values.fill(None);
+                let stream = self.s.m.i8(0);
+                let (name, opcode) = if *cut { ("emitThenCutStream", 99) } else { ("emitStream", 97) };
+                self.s.op(self.cur, name, Attr::NoUnwind, self.s.t.void, opcode, &[stream]);
+            }
+            Op::Cut => {
+                let stream = self.s.m.i8(0);
+                self.s.op(self.cur, "cutStream", Attr::NoUnwind, self.s.t.void, 98, &[stream]);
+            }
+            Op::Done => {}
+        }
+        Ok(())
     }
 
     fn export(&mut self, b: usize, i: usize) -> Result<(), Why> {
