@@ -32,6 +32,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 pub(crate) mod abi;
+mod cadence;
 pub mod plan;
 mod probe;
 pub use probe::verified_check;
@@ -306,6 +307,7 @@ static PRESENT_HOOKED: AtomicBool = AtomicBool::new(false);
 /// between frames, one caller at a time.
 #[derive(Default)]
 struct Calls {
+    native_cadence: cadence::NativeCadence,
     /// What DLSS answered by output size and mode: the optimal render size and the
     /// mode's minimum and maximum (none where it answered no size). Which size a scene
     /// gets is decided from these each frame, with that frame's render size.
@@ -322,6 +324,7 @@ struct Calls {
 }
 
 static CALLS: Mutex<Calls> = Mutex::new(Calls {
+    native_cadence: cadence::NativeCadence::new(),
     optimal: Vec::new(),
     last: None,
     framegen_on: false,
@@ -584,6 +587,8 @@ static FACTS: OnceLock<Facts> = OnceLock::new();
 /// characters: printed at the start and shown on the picture for its first
 /// seconds. Nothing if no frame generation was asked or made ready.
 pub fn notice() -> Vec<String> {
+    // CrimsonRun presents capabilities in its launcher and live status in its compact HUD.
+    if crate::switch::on("VICTORY_CRIMSON_CHILD") { return Vec::new(); }
     let Some(f) = FACTS.get() else { return Vec::new() };
     notice_of(f, FG_READY.load(Acquire) && SWAP_CHAIN_PROXIED.load(Acquire), fsr::live_swap_chain())
 }
@@ -1241,6 +1246,8 @@ pub fn upscaling() -> bool {
 pub(crate) fn device_made(device: &ID3D12Device) -> Option<ID3D12CommandQueue> {
     let plan = PLAN.get()?;
     let sl = SL.get()?;
+    // Keep NGX and CUDA's startup reservations out of guest memory until the handover is complete.
+    let _window = crate::title_window::hold();
     // SAFETY: the native device.
     let code = unsafe { (sl.set_d3d_device)(device.as_raw()) };
     if code != 0 {
@@ -2656,6 +2663,7 @@ pub(crate) struct Planes<'a> {
     pub base: (&'a ID3D12Resource, u32),
     pub overlay: Option<(&'a ID3D12Resource, u32)>,
     pub size: [u32; 2],
+    pub foreground: bool,
 }
 
 /// What [`present_begins`] began, for [`present_ends`].
@@ -2821,6 +2829,17 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>, video: bool) -> Opt
         calls.reflex_on = wanted != 0;
     }
     let on = on && wanted != 0;
+    static CHECK_NATIVE_CADENCE: OnceLock<bool> = OnceLock::new();
+    let on = if *CHECK_NATIVE_CADENCE.get_or_init(|| crate::switch::on("VICTORY_CRIMSON_CHILD")) {
+        let was_active = calls.native_cadence.active;
+        let active = calls.native_cadence.observe(began, on && planes.foreground);
+        if was_active != active {
+            tracing::info!(active, "Crimson native frame rate gate changed");
+        } else if on && !active {
+            once!(info, "Crimson frame generation waiting for stable native frames");
+        }
+        active
+    } else { on };
     let times = if on { wanted } else { 0 };
     if on != calls.framegen_on || times != calls.framegen_times {
         let mut options = abi::DlssgOptions::new(if on { abi::DLSSG_ON } else { abi::DLSSG_OFF });
@@ -3087,8 +3106,13 @@ pub(crate) fn present_ends(presenting: Option<Presenting>) {
                 );
             }
         }
+        let reading = if state_read(code) && state.status == 0 {
+            u64::from(state.num_frames_actually_presented)
+        } else {
+            FG_AWAITING_SAMPLE
+        };
+        FG_PER.store(reading, Relaxed);
         if state_read(code) {
-            FG_PER.store(u64::from(state.num_frames_actually_presented), Relaxed);
             FG_SHOWN.fetch_add(u64::from(state.num_frames_actually_presented), Relaxed);
             FG_SHOWN_ALL.fetch_add(u64::from(state.num_frames_actually_presented), Relaxed);
             let before = FG_STATUS.swap(state.status, Relaxed);

@@ -304,6 +304,7 @@ pub mod signature;
 pub mod start_notice;
 #[cfg(windows)]
 pub mod streamline;
+pub mod title_window;
 #[cfg(windows)]
 pub mod upscale_fallback;
 #[cfg(windows)]

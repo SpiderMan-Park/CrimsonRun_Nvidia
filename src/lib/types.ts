@@ -223,6 +223,7 @@ export type CrimsonLaunchOptions = {
     mapSpeed: number;
     mouseSpeed: number;
     autoLimit: boolean;
+    highPreset?: { console: CrimsonLaunchOptions["console"]; frameGeneration: number };
   };
   mouseInvertY: boolean;
 };
@@ -294,7 +295,13 @@ export interface CrimsonStartupProgress {
 export type CrimsonOutcome = "active" | "completed" | "failed" | "stopped" | "interrupted" | "imported";
 
 export interface CrimsonCacheStatus {
+  progress?: {
+    stage: "starting" | "shaders" | "archive" | "pipelines" | "library";
+    counts: [number, number] | null;
+    available: [number, number] | null;
+  } | null;
   cachedShaders?: number | null;
+  archivePipelines?: [number, number] | null;
   skippedShaders?: number | null;
   full?: boolean;
   options?: CrimsonLaunchOptions | null;
@@ -326,6 +333,7 @@ export interface CrimsonRun {
     estimatedDisplayFps: number | null;
     frameGenerationMultiplier: number | null;
     frameGenerationWarming: boolean;
+    waitingForNativeFps?: boolean;
   };
 }
 

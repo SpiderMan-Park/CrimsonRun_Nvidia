@@ -63,6 +63,7 @@ export function CrimsonLaunchOptionsDialog(props: {
   recommended: CrimsonLaunchOptions;
   hardware: CrimsonStatus;
   custom: boolean;
+  highPreset: boolean;
   previous?: CrimsonLaunchOptions;
   onUse: (custom: boolean) => void;
   onClose: () => void;
@@ -73,14 +74,14 @@ export function CrimsonLaunchOptionsDialog(props: {
     ...defaults, autoLimit: !props.custom,
   });
   const tune = (patch: Partial<Tuning>) => setTuning((prev) => ({ ...prev, ...patch }));
-  const custom = () => props.custom || options().console !== props.initial.console
-    || options().seriesXOutput !== props.initial.seriesXOutput
-    || options().frameGeneration !== props.initial.frameGeneration
+  const custom = () => props.custom || options().seriesXOutput !== props.initial.seriesXOutput
+    || (!props.highPreset && (options().console !== props.initial.console
+      || options().frameGeneration !== props.initial.frameGeneration))
     || !!options().mfgUnlocker !== !!props.initial.mfgUnlocker;
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal("");
   const seriesX = () => options().console === "seriesX";
-  const maxGeneration = () => seriesX() ? 1 : props.hardware.frameGenerationLimit;
+  const maxGeneration = () => props.hardware.frameGenerationLimit;
   const unavailableGeneration = () => options().frameGeneration > maxGeneration();
   const generationChoices = () => {
     const maximum = maxGeneration();
@@ -106,9 +107,13 @@ export function CrimsonLaunchOptionsDialog(props: {
       const manual = custom();
       const current = options();
       const graphics = !manual && props.previous ? props.previous : current;
+      const preferences = { ...tuning() };
+      if (props.highPreset && !manual) {
+        preferences.highPreset = { console: current.console, frameGeneration: current.frameGeneration };
+      }
       await saveCrimsonLaunchOptions(props.gameId, {
         ...graphics, borderless: current.borderless, mouseInvertY: current.mouseInvertY,
-        tuning: tuning(), frameRateLimit: tuning().autoLimit ? tierCap(graphics) : current.frameRateLimit,
+        tuning: preferences, frameRateLimit: preferences.autoLimit ? tierCap(graphics) : current.frameRateLimit,
       });
       props.onUse(manual);
     } catch (failure) {
@@ -131,6 +136,7 @@ export function CrimsonLaunchOptionsDialog(props: {
             if (page() === 0) {
               tune({ sharpen: 0, shadowLift: 0, autoLimit: true });
               change({ ...(props.custom ? props.recommended : props.initial), mfgUnlocker: false,
+                ...(props.highPreset ? { console: "seriesX" as const, frameGeneration: 1 } : {}),
                 borderless: false, mouseInvertY: options().mouseInvertY });
             } else if (page() === 1) tune({ hud: 1 });
             else {
@@ -158,7 +164,7 @@ export function CrimsonLaunchOptionsDialog(props: {
             { value: "seriesS", label: translate("Series S") },
             { value: "seriesX", label: translate("Series X") },
           ]}
-          onChange={(console) => change(console === "seriesX" ? { console, frameGeneration: 1, mfgUnlocker: false } : { console })}
+          onChange={(console) => change({ console })}
         />
         <Show when={seriesX()}>
           <SelectRow<CrimsonLaunchOptions["seriesXOutput"]>
@@ -185,7 +191,7 @@ export function CrimsonLaunchOptionsDialog(props: {
           label={translate("Render frame rate limit")}
           value={tuning().autoLimit ? -1 : options().frameRateLimit}
           choices={[
-            { value: -1, label: translate("By tier · {fps} FPS", {fps: tierCap(options())}) },
+            { value: -1, label: translate("By tier · {fps} FPS", {fps: props.highPreset && !custom() ? 60 : tierCap(options())}) },
             { value: 30, label: "30 FPS" }, { value: 40, label: "40 FPS" },
             { value: 60, label: "60 FPS" }, { value: 0, label: translate("Unlimited") },
           ]}
@@ -201,11 +207,13 @@ export function CrimsonLaunchOptionsDialog(props: {
           disabled={maxGeneration() === 1 && !unavailableGeneration()}
           onChange={(value) => change({ frameGeneration: value, mfgUnlocker: false })}
         />
-        <Show when={seriesX() || maxGeneration() === 1 || unavailableGeneration()}>
+        <Show when={options().frameGeneration > 1 && !unavailableGeneration()}>
+          <p class="crimson-launch-option-note">{translate("Starts when native rendering holds near 60 FPS. Pauses when frame times become unstable.")}</p>
+        </Show>
+        <Show when={maxGeneration() === 1 || unavailableGeneration()}>
           <p class="crimson-launch-option-note" role={unavailableGeneration() ? "alert" : undefined}>
             {translate(unavailableGeneration() ? "This NVIDIA frame generation multiplier is unavailable on this GPU."
-              : seriesX() ? "NVIDIA frame generation requires Series S in Crimson."
-                : "This GPU does not support NVIDIA frame generation in Crimson.")}
+              : "This GPU does not support NVIDIA frame generation in Crimson.")}
           </p>
         </Show>
         <p class="crimson-launch-option-note">{translate("Low / medium / high cap rendered frames at 30 / 40 / 60 FPS. Actual rates depend on the scene.")}</p>
@@ -219,7 +227,7 @@ export function CrimsonLaunchOptionsDialog(props: {
       <Show when={page() === 1}>
         <div class="crimson-hud-preview" aria-hidden="true">
           <span>{translate("Preview")}</span>
-          <Show when={tuning().hud !== 0}><output>40.0 FPS   25.0 ms{options().frameGeneration > 1 && "   FG ×" + options().frameGeneration}{tuning().hud === 2 && "   VRAM 5.6/7.2G"}</output></Show>
+            <Show when={tuning().hud !== 0}><output>60.0 FPS   16.7 ms{options().frameGeneration > 1 && `   FG ×${options().frameGeneration}   ~${(60 * options().frameGeneration).toFixed(1)} FPS`}{tuning().hud === 2 && "   VRAM 5.6/7.2G"}</output></Show>
         </div>
         <fieldset class="crimson-launch-option-group" disabled={saving()} aria-label={translate("Status bar")}>
           <SelectRow label={translate("Top right")} value={tuning().hud}

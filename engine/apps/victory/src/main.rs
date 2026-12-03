@@ -16,6 +16,8 @@ mod shader;
 mod translate;
 #[cfg(windows)]
 mod warm;
+#[cfg(windows)]
+mod archive_pipelines;
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -373,6 +375,10 @@ enum Command {
         /// Positive worker count (defaults to every logical core).
         #[arg(long)]
         jobs: Option<NonZeroUsize>,
+        /// Also record pipeline descriptions from the launcher's title archive.
+        #[cfg(windows)]
+        #[arg(long, hide = true)]
+        record_archive: bool,
     },
     /// Make the host pipelines of every pipeline the title ever created
     /// (runs with `VICTORY_PIPELINE_BOOK=1` write them down), so that the
@@ -588,8 +594,16 @@ fn main() -> Result<()> {
             }
             translate::run(paths, validate, pipelines, list, jobs)
         }
-        Command::Shaders { paths, jobs } => {
-            translate::precompile(paths, jobs.map(NonZeroUsize::get))
+        Command::Shaders { paths, jobs, #[cfg(windows)] record_archive } => {
+            #[cfg(windows)]
+            let archive = paths.first().filter(|_| record_archive).cloned();
+            translate::precompile(paths, jobs.map(NonZeroUsize::get))?;
+            #[cfg(windows)]
+            if let Some(archive) = archive {
+                println!("Reading pipeline descriptions from the game archive.");
+                archive_pipelines::record(&archive, &warm::folder()?)?;
+            }
+            Ok(())
         }
         #[cfg(windows)]
         Command::Warm { jobs, limit, again, used, these } => warm::run(jobs, limit, again, used, these),
@@ -603,21 +617,33 @@ fn main() -> Result<()> {
                 println!("Preloading on {n} threads at a time (VICTORY_PRELOAD_JOBS / --jobs).");
             }
             play::explain_preload();
-            translate::precompile(paths, jobs)?;
+            let crimson = std::env::var_os("VICTORY_CRIMSON_CHILD").is_some_and(|v| v == "1");
+            let shader_jobs = jobs.or_else(|| crimson.then(|| crimson_profiles::preparation_workers(false)));
+            let pipeline_jobs = jobs.or_else(|| crimson.then(|| crimson_profiles::preparation_workers(true)));
             let recorded = warm::used_pipelines_recorded()?;
-            let used = preload_used(used, all, recorded);
+            let from_archive = crimson && (all || !warm::any_used_pipelines()?);
+            // Translating the archive discovers the sampler order. The naming device must
+            // first see that completed order, just like the workers and the next play session.
+            // The child exits before this process opens D3D12 or retains a driver library.
+            let discovery = preload_shader_command(&std::env::current_exe()?, &paths, shader_jobs, from_archive).status()?;
+            anyhow::ensure!(discovery.success(), "shader and pipeline archive preparation ended with {discovery}");
+            let cfg = victory_core::Config::load()?;
+            victory_hle::known_pipelines::use_library(cfg.cache_subdir("shaders")?);
+            let used = !from_archive && preload_used(used, all, recorded);
             println!(
                 "Pipeline warm-up: {}",
                 if used {
                     "only pipelines used by earlier runs (--all warms every known pipeline)"
+                } else if from_archive {
+                    "the game's archive and all recorded pipelines"
                 } else if recorded {
                     "every known pipeline (--all)"
                 } else {
                     "every known pipeline (no earlier run left a list of enough pipelines; --used skips the full warm-up)"
                 }
             );
-            warm::run(jobs, None, false, used, None)?;
-            warm::into_library(jobs)
+            warm::run(pipeline_jobs, None, false, used, None)?;
+            warm::into_library(pipeline_jobs, from_archive)
         }
         #[cfg(windows)]
         Command::ClearShaders => play::clear_shaders(),
@@ -742,6 +768,16 @@ fn report_policy_violations<P: AsRef<Path>>(
         "configuration has {violations} policy violation(s)"
     );
     Ok(())
+}
+
+#[cfg(windows)]
+fn preload_shader_command(exe: &Path, paths: &[PathBuf], jobs: Option<usize>, record_archive: bool) -> std::process::Command {
+    let mut command = std::process::Command::new(exe);
+    command.arg("shaders");
+    if let Some(jobs) = jobs { command.arg("--jobs").arg(jobs.to_string()); }
+    if record_archive { command.arg("--record-archive"); }
+    if !paths.is_empty() { command.arg("--").args(paths); }
+    command
 }
 
 #[cfg(windows)]
@@ -939,6 +975,22 @@ mod tests {
         let len = unsafe { GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32) } as usize;
         let path = String::from_utf16_lossy(&buf[..len]).to_ascii_lowercase();
         assert_eq!(path, system.join("d3d12.dll").to_string_lossy().to_ascii_lowercase());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preload_discovers_samplers_in_a_separate_shader_process() {
+        use std::path::{Path, PathBuf};
+        let exe = Path::new(r"C:\launcher\Crimson.exe");
+        let paths = [PathBuf::from(r"C:\test title\shaders.rpf"), PathBuf::from("-test.rpf")];
+        let cmd = super::preload_shader_command(exe, &paths, Some(3), true);
+        assert_eq!(cmd.get_program(), exe.as_os_str());
+        let cli = Cli::try_parse_from(std::iter::once(cmd.get_program()).chain(cmd.get_args())).unwrap();
+        assert!(matches!(cli.command, Command::Shaders { paths: child_paths, jobs, record_archive: true }
+            if child_paths == paths && jobs.unwrap().get() == 3));
+        let default = super::preload_shader_command(exe, &[], None, false);
+        let cli = Cli::try_parse_from(std::iter::once(default.get_program()).chain(default.get_args())).unwrap();
+        assert!(matches!(cli.command, Command::Shaders { paths, jobs: None, record_archive: false } if paths.is_empty()));
     }
 
     #[cfg(windows)]

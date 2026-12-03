@@ -3,3 +3,4 @@
 *.ico binary
 *.icns binary
 *.woff2 binary
+src-tauri/assets/nvngx_dlss.license.txt -text whitespace=cr-at-eol,-blank-at-eof

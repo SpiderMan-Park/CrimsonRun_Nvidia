@@ -146,7 +146,7 @@ const MEM_WRITE_WATCH: u32 = 0x20_0000;
 /// Title memory above it is read as 0 by shaders that reach it by address
 /// (page 0x1fffff, "pages that had no copy"); placed there it loses vehicle
 /// panels and faces (#218). Kept here: this crate does not depend on the shader crate.
-const TITLE_TOP_BITS: u32 = 37;
+use victory_gpu::title_window::TOP_BITS as TITLE_TOP_BITS;
 
 /// Address space kept free for the title in [4 GiB, 2^37) from the start
 /// (`VICTORY_TITLE_SPARE_MB`, 8,192 by default, 0: none). On some PCs the
@@ -403,7 +403,7 @@ fn address_range(flags: u64) -> (usize, usize) {
     };
     // Below the by-address directory's reach: the title's pools fit there
     // many times over, and shaders read nothing above it.
-    (1 << 32, (1 << bits.min(TITLE_TOP_BITS as u64)) - 1)
+    (victory_gpu::title_window::LOWEST, (1 << bits.min(TITLE_TOP_BITS as u64)) - 1)
 }
 
 /// `VICTORY_HEAP_TWIN=1` with the build's heap known
@@ -568,6 +568,9 @@ pub extern "system" fn XMemVirtualAlloc(
             )
         }
     };
+    // The SDK temporarily holds free addresses in the title's window. A failed allocation
+    // can release both title spares, so even the low-address retry waits for the handover.
+    let window = if constrained { victory_gpu::title_window::allocating() } else { None };
     let mut at = if constrained && refuse_for_test(size) { std::ptr::null_mut() } else { allocate(kind) };
     if at.is_null() && constrained {
         let error = std::io::Error::last_os_error();
@@ -588,6 +591,8 @@ pub extern "system" fn XMemVirtualAlloc(
             "XMemVirtualAlloc: no room at first in the title's window"
         );
     }
+    // Do not carry the allocation gate into the GPU's allocation records or callbacks.
+    drop(window);
     if at.is_null() && watch_placement {
         // Keep the title's placement usable if the host refuses to watch it.
         kind &= !MEM_WRITE_WATCH;
@@ -772,6 +777,8 @@ fn watched_reservation(layout: Layout) -> *mut c_void {
     let mut parameter = MEM_EXTENDED_PARAMETER::default();
     parameter.Anonymous1._bitfield = MemExtendedParameterAddressRequirements as u64;
     parameter.Anonymous2.Pointer = (&raw mut requirements).cast();
+    // This XMemAllocDefault path chooses from the same window without calling XMemVirtualAlloc.
+    let _window = victory_gpu::title_window::allocating();
     // SAFETY: the host chooses an address within `requirements`, which
     // outlives the call via `parameter`.
     unsafe {

@@ -1,5 +1,10 @@
 [
   {
+    "name": "nvngx_dlss.dll",
+    "size": 58956912,
+    "sha256": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e"
+  },
+  {
     "name": "nvngx_dlssg.dll",
     "size": 7506544,
     "sha256": "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7"
@@ -8,6 +13,11 @@
     "name": "sl.common.dll",
     "size": 843904,
     "sha256": "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75"
+  },
+  {
+    "name": "sl.dlss.dll",
+    "size": 422016,
+    "sha256": "18871eea87c90345da97d8109faa81ea7d5840e8d99b51b55b0e46cfa177f84e"
   },
   {
     "name": "sl.dlss_g.dll",

@@ -112,6 +112,7 @@ fn writer(dir: &std::path::Path, wait: std::time::Duration) -> Option<std::fs::F
 /// started at creation, since the start.
 pub(crate) static MADE: AtomicU64 = AtomicU64::new(0);
 pub(crate) static LOADED: AtomicU64 = AtomicU64::new(0);
+pub(super) static STORED: AtomicU64 = AtomicU64::new(0);
 pub(crate) static EARLY: AtomicU64 = AtomicU64::new(0);
 /// Time spent in the loads from the library and in the makes, in µs (for the log).
 pub(crate) static LOAD_US: AtomicU64 = AtomicU64::new(0);
@@ -512,8 +513,8 @@ struct Library {
     /// The directory consulted when opening the library. An unidentified
     /// adapter or an unreadable scoped cache leaves this unset.
     cache: Option<PathBuf>,
-    /// Only a mapped scoped file can be replaced by this run's saves.
-    mapped_scoped: bool,
+    /// The driver accepted the saved library for this adapter, including an owned read.
+    loaded_scoped: bool,
     /// Pipelines stored since the last save.
     added: AtomicU64,
     /// Stores share it and a save takes it alone: the size the library
@@ -688,13 +689,12 @@ fn library() -> Option<&'static Library> {
                 }
                 load_cache(root, scoped)
             });
-            let library = open(&pipeline_device, blob).map(|mut library| {
+            let library = open(&pipeline_device, blob, loaded_scoped).map(|mut library| {
                 library.cache = cache;
                 if library.warm {
                     LOADED_AT.store(crate::host::now_ms(), Ordering::Relaxed);
                 }
                 if let Blob::Mapped(file) = &library._blob {
-                    library.mapped_scoped = loaded_scoped;
                     VIEW[1].store(file.len, Ordering::Relaxed);
                     VIEW[0].store(file.at.Value as usize, Ordering::Relaxed);
                 }
@@ -738,7 +738,7 @@ fn make(device: &ID3D12Device1, bytes: &[u8]) -> windows::core::Result<ID3D12Pip
 
 /// The library in `blob`, or an empty one if the host rejects the blob (an
 /// adapter or driver change, damage).
-fn open(device: &ID3D12Device1, blob: Blob) -> Option<Library> {
+fn open(device: &ID3D12Device1, blob: Blob, from_adapter_dir: bool) -> Option<Library> {
     if !blob.bytes().is_empty() {
         match make(device, blob.bytes()) {
             Ok(library) => {
@@ -749,7 +749,7 @@ fn open(device: &ID3D12Device1, blob: Blob) -> Option<Library> {
                     library,
                     _blob: blob,
                     cache: None,
-                    mapped_scoped: false,
+                    loaded_scoped: from_adapter_dir,
                     added: AtomicU64::new(0),
                     saving: RwLock::new(()),
                     warm: true,
@@ -768,7 +768,7 @@ fn open(device: &ID3D12Device1, blob: Blob) -> Option<Library> {
         library,
         _blob: Blob::None,
         cache: None,
-        mapped_scoped: false,
+        loaded_scoped: false,
         added: AtomicU64::new(0),
         saving: RwLock::new(()),
         warm: false,
@@ -786,6 +786,57 @@ static OPENED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0)
 /// open it.
 pub(crate) fn warm() -> bool {
     OPENED.load(Ordering::Relaxed) == 2
+}
+
+/// Opens the same library as play, including a pending save. Only an accepted
+/// adapter-scoped blob can vouch for shared warm marks from previous runs.
+pub(super) fn saved_for_adapter() -> bool {
+    library().is_some_and(|library| library.loaded_scoped)
+}
+
+// Enabled only by the offline shared pass. A fallback may create a working
+// pipeline under a different name, or skip the library for static samplers.
+static SHARED_WARM_NAMES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+pub(super) fn track_shared_warm() {
+    SHARED_WARM_NAMES.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+fn note_shared_name(name: &str) {
+    if let Some(names) = SHARED_WARM_NAMES.get() {
+        names.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_owned());
+    }
+}
+
+fn confirmed_names<'a>(requested: &[&'a str], seen: &HashSet<String>) -> Vec<&'a str> {
+    requested.iter().copied().filter(|name| seen.contains(*name)).collect()
+}
+
+/// An offline shared warm writes its receipts only after the driver library
+/// it updated has actually been published. Play can retry a failed periodic save.
+pub(super) fn checkpoint_shared_warm<'a>(requested: &[&'a str]) -> std::io::Result<Vec<&'a str>> {
+    use std::io::Error;
+    let Some(library) = library() else { return Ok(Vec::new()) };
+    store_waiting(library);
+    let seen = SHARED_WARM_NAMES.get().expect("shared warm tracking is enabled");
+    let confirmed = confirmed_names(requested, &seen.lock().unwrap_or_else(|e| e.into_inner()));
+    if confirmed.is_empty() { return Ok(confirmed) }
+    let dir = library.cache.as_deref().ok_or_else(|| Error::other("no writable adapter pipeline library"))?;
+    if save_library(library, true)? > 0 {
+        return Ok(confirmed);
+    }
+    if !library.loaded_scoped && SAVED.load(Ordering::Relaxed) == 0 && library.added.load(Ordering::Relaxed) == 0 {
+        // The legacy fallback may have supplied every hit without publishing an adapter file.
+        return Ok(Vec::new());
+    }
+    // Zero also covers an unchanged library already saved by an earlier checkpoint.
+    if library.added.load(Ordering::Relaxed) == 0
+        && (library.loaded_scoped || SAVED.load(Ordering::Relaxed) > 0)
+        && [LIBRARY_FILE, NEXT_FILE].iter().any(|name| dir.join(name).metadata().is_ok_and(|file| file.len() > 0))
+    {
+        return Ok(confirmed);
+    }
+    Err(Error::other("the warm pipeline library has not been saved for this adapter"))
 }
 
 /// `VICTORY_LIBRARY_SHARDS=n` (2 to 16): loads spread over `n` host
@@ -1013,6 +1064,7 @@ pub(crate) fn pipeline(
     let refused = match loaded {
         Ok(pso) => {
             LOADED.fetch_add(1, Ordering::Relaxed);
+            note_shared_name(name);
             note_live(&wide, &pso);
             LOAD_US.fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
             crate::host::trail(|| {
@@ -1133,11 +1185,14 @@ pub(crate) fn save_while_busy() {
 
 /// Stores `pso` as `name`; the caller holds `library.saving` for reading.
 fn store(library: &Library, name: &HSTRING, pso: &ID3D12PipelineState) {
-    let _call = call("store", &name.to_string());
+    let label = name.to_string();
+    let _call = call("store", &label);
     // SAFETY: a live pipeline; a name already stored (a description that
     // differs) is refused, which leaves the library as it was.
     if unsafe { library.library.StorePipeline(PCWSTR(name.as_ptr()), pso) }.is_ok() {
         library.added.fetch_add(1, Ordering::Relaxed);
+        STORED.fetch_add(1, Ordering::Relaxed);
+        note_shared_name(&label);
     }
 }
 
@@ -1379,7 +1434,7 @@ fn save_library(library: &Library, now: bool) -> std::io::Result<usize> {
     };
     library.added.store(0, Ordering::Relaxed);
     SAVED.store(size as u64, Ordering::Relaxed);
-    if in_place && library.mapped_scoped {
+    if in_place && library.loaded_scoped && matches!(&library._blob, Blob::Mapped(_)) {
         REPLACED[1].store(crate::host::now_ms(), Ordering::Relaxed);
         REPLACED[0].fetch_add(1, Ordering::Relaxed);
     }
@@ -1589,7 +1644,7 @@ fn compact() {
         Ok(CompactWrite::Written((Rebuilt { kept, again, refused }, size))) => {
             library.added.store(0, Ordering::Relaxed);
             SAVED.store(size as u64, Ordering::Relaxed);
-            if !dir.join(NEXT_FILE).exists() && library.mapped_scoped {
+            if !dir.join(NEXT_FILE).exists() && library.loaded_scoped && matches!(&library._blob, Blob::Mapped(_)) {
                 REPLACED[1].store(crate::host::now_ms(), Ordering::Relaxed);
                 REPLACED[0].fetch_add(1, Ordering::Relaxed);
             }
@@ -1880,7 +1935,7 @@ mod tests {
         // SAFETY: a plain query.
         let size = unsafe { fresh.GetSerializedSize() };
         serialise(&fresh, &tmp, size).unwrap();
-        let reopened = open(&device, Blob::Held(std::fs::read(&tmp).unwrap())).expect("a library");
+        let reopened = open(&device, Blob::Held(std::fs::read(&tmp).unwrap()), false).expect("a library");
         assert!(!matches!(reopened._blob, Blob::None), "the rebuilt library was refused");
     }
 
@@ -2008,14 +2063,23 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_warm_receipt_requires_the_exact_successful_library_name() {
+        let seen: HashSet<String> = ["loaded", "stored", "fallback"].into_iter().map(str::to_owned).collect();
+        let requested = ["loaded", "stored", "original", "static-sampler", "rejected-store"];
+        assert_eq!(confirmed_names(&requested, &seen), ["loaded", "stored"]);
+        assert!(confirmed_names(&requested, &HashSet::new()).is_empty());
+    }
+
+    #[test]
     fn a_rejected_blob_gives_an_empty_library() {
         let Some(device) = crate::host::host().and_then(|h| h.device.cast::<ID3D12Device1>().ok()) else {
             return; // no host GPU here
         };
-        let library = open(&device, Blob::Held(b"not a pipeline library".repeat(16))).expect("an empty library");
+        let library = open(&device, Blob::Held(b"not a pipeline library".repeat(16)), true).expect("an empty library");
         // SAFETY: a plain query on a live library.
         assert!(unsafe { library.library.GetSerializedSize() } > 0);
         assert!(matches!(library._blob, Blob::None));
+        assert!(!library.loaded_scoped, "a rejected cache cannot vouch for any previous receipts");
     }
 
     #[test]
@@ -2049,7 +2113,7 @@ mod tests {
         let warp_path = adapter_dir(root.path(), &warp_adapter);
         assert_ne!(hardware_path, warp_path);
         let save = |device: &ID3D12Device, path: &Path| {
-            let mut library = open(&device.cast().unwrap(), Blob::None).expect("D3D12 pipeline library");
+            let mut library = open(&device.cast().unwrap(), Blob::None, false).expect("D3D12 pipeline library");
             library.cache = Some(path.to_path_buf());
             library.added.store(1, Ordering::Relaxed);
             assert!(save_library(&library, false).unwrap() > 0);
@@ -2066,8 +2130,9 @@ mod tests {
             assert_eq!(blob.bytes(), contents.as_slice());
             assert_eq!(save_to.as_ref(), Some(path));
             assert!(scoped);
-            let library = open(&device.cast().unwrap(), blob).expect("reopen adapter library");
+            let library = open(&device.cast().unwrap(), blob, scoped).expect("reopen adapter library");
             assert_eq!(library._blob.bytes(), contents.as_slice());
+            assert!(library.loaded_scoped);
         }
         eprintln!("verified D3D12 library switching between {:?} and {:?}", hardware_path.file_name(), warp_path.file_name());
         assert!(!root.path().join(LIBRARY_FILE).exists());

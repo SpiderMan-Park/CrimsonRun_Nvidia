@@ -6,7 +6,7 @@ use crimsonrun_core::model::CrimsonLaunchOptions;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::crimson_diagnostics::{Stage, StartupConsole, StartupProgress};
+use crate::crimson_diagnostics::{PrewarmProgress, Stage, StartupConsole, StartupProgress};
 use crate::{crimson, crimson_portable, sessions, state::AppState};
 
 #[derive(Clone, Copy, Deserialize)]
@@ -35,7 +35,9 @@ pub struct Status {
     full: bool,
     options: Option<CrimsonLaunchOptions>,
     cached_shaders: Option<u64>,
+    archive_pipelines: Option<(u64, u64)>,
     skipped_shaders: Option<u64>,
+    progress: Option<PrewarmProgress>,
     lines: VecDeque<String>,
 }
 
@@ -82,6 +84,11 @@ impl Preparation {
         Status {
             phase: self.phase, full: self.full, options: progress.planned_options,
             cached_shaders: progress.cached_shaders, skipped_shaders: progress.skipped_shaders,
+            archive_pipelines: progress.archive_pipelines,
+            progress: match self.phase {
+                Phase::Running | Phase::Completed => progress.prewarm,
+                _ => None,
+            },
             lines: progress.lines,
         }
     }
@@ -112,12 +119,13 @@ pub fn request(
             }
             crimson_portable::prepare_engine(executable)?;
             let (mode, options) = status.prewarm_plan(&game, mode)?;
-            let game = crimson::launch_game(&game, options, &status)?;
+            let game = crimson::launch_game(&game, mode, options, &status)?;
             #[cfg(windows)]
             {
                 let progress = StartupProgress {
                     planned_mode: Some(mode),
                     planned_options: Some(options),
+                    prewarm: Some(PrewarmProgress::default()),
                     ..StartupProgress::default()
                 };
                 let console = Arc::new(StartupConsole::new(progress));

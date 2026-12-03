@@ -119,6 +119,8 @@ const SETTINGS: &[(&str, &str)] = &[
     // Off (2026-11-28): textures it let go flickered on foliage in play.
     ("VICTORY_SAMPLED_EVICT", "0"),
     ("VICTORY_ALLOCATOR_TRIM", "1"),
+    // Keep the title's virtual allocations contiguous during the NVIDIA device handover (#238, #291).
+    ("VICTORY_DLSS_WINDOW_HOLD", "1"),
     ("VICTORY_BUDGET_PACK", "1"),
     // The set the 2026-11-30 native 1440p route benches ran with (route2,
     // DLAA, every run recorded and checked frame by frame): 15.7 fps without
@@ -662,6 +664,7 @@ mod tests {
         assert_eq!(get("VICTORY_TEXTURE_ROOM_PERCENT"), Some("86"));
         assert_eq!(get("VICTORY_FRAMEGEN_ROOM_RESERVE"), Some("1"));
         assert_eq!(get("VICTORY_FRAME_INTERVAL_US"), Some("1000"));
+        assert_eq!(get("VICTORY_DLSS_WINDOW_HOLD"), Some("1"));
         assert_eq!((get("VICTORY_MENU_DLSS"), get("VICTORY_MENU_FRAMEGEN")), (Some("quality"), Some("0")));
         assert_eq!((get("VICTORY_MENU_CONSOLE"), get("VICTORY_MENU_FPS")), (Some("series-x"), Some("1000")));
     }

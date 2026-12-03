@@ -4,6 +4,7 @@ import engineNotices from "../../engine/THIRD_PARTY_NOTICES.md?raw";
 import credits from "../../engine/CREDITS.md?raw";
 import nisLicense from "../../engine/crates/victory-gpu/src/sharpen/LICENSE?raw";
 import nvidiaLicense from "../../src-tauri/assets/nvidia-streamline-license.txt?raw";
+import dlssLicense from "../../src-tauri/assets/nvngx_dlss.license.txt?raw";
 import { ArrowUpRight, Blocks, Bug, Eye, EyeOff, FolderOpen, Gamepad2, Info, Palette, RefreshCw, ScrollText, Settings2, X } from "./icons";
 import { createSignal, For, type JSX, Match, Show, Switch as SolidSwitch } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -672,7 +673,7 @@ function About(props: { compact?: boolean }) {
       <details class="crimson-licenses">
         <summary>{translate("View licenses and credits")}</summary>
         <pre tabindex="0">{[launcherLicense, ...(store.embeddedEngine ? [engineLicense, engineNotices, nisLicense, credits] : []),
-          ...(store.embeddedNvidia ? [nvidiaLicense] : [])].join("\n\n")}</pre>
+          ...(store.embeddedNvidia ? [nvidiaLicense, dlssLicense] : [])].join("\n\n")}</pre>
       </details>
       <Show when={props.compact}>
         <div class="about-actions">

@@ -43,7 +43,10 @@ pub struct StartupProgress {
     pub planned_mode: Option<Mode>,
     pub planned_options: Option<CrimsonLaunchOptions>,
     pub cached_shaders: Option<u64>,
+    pub archive_pipelines: Option<(u64, u64)>,
     pub skipped_shaders: Option<u64>,
+    #[serde(skip)]
+    pub prewarm: Option<PrewarmProgress>,
     pub reused_shaders: bool,
     pub preparing_pipelines: bool,
     pub shader_fallback: bool,
@@ -56,6 +59,98 @@ pub enum SetupProgress {
     Nvidia,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrewarmStage {
+    #[default]
+    Starting,
+    Shaders,
+    Archive,
+    Pipelines,
+    Library,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrewarmProgress {
+    stage: PrewarmStage,
+    counts: Option<(u64, u64)>,
+    available: Option<(u64, u64)>,
+}
+
+/// The suffix identifies what the engine counted (current file, worker reply or library request).
+fn prewarm_fraction(line: &str) -> Option<(u64, u64, &str)> {
+    let (done, rest) = line.split_once(" of ")?;
+    let end = rest.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(rest.len());
+    let (total, suffix) = rest.split_at(end);
+    let (done, total) = (done.parse().ok()?, total.parse().ok()?);
+    (done <= total).then_some((done, total, suffix))
+}
+
+impl PrewarmProgress {
+    fn advance(&mut self, stage: PrewarmStage, counts: Option<(u64, u64)>) {
+        if stage < self.stage { return; }
+        if stage > self.stage {
+            *self = Self { stage, ..Self::default() };
+        }
+        if let Some((done, total)) = counts
+            && self.counts.is_none_or(|(previous, goal)| goal == total && previous <= done)
+        {
+            self.counts = Some((done, total));
+        }
+    }
+
+    fn observe(&mut self, line: &str) {
+        use PrewarmStage::{Archive, Library, Pipelines, Shaders};
+        if line.starts_with("Preloading shaders:") || line.starts_with("Preparing shaders.") {
+            self.advance(Shaders, None);
+        } else if let Some((count, details)) = line.split_once(" shaders in the cache,")
+            && count.parse::<u64>().is_ok()
+        {
+            // The file number names the current input, including while the first file is still being read.
+            let file = details.trim_start().strip_prefix("file ").and_then(prewarm_fraction)
+                .map(|(file, total, _)| (file, total));
+            self.advance(Shaders, file);
+        } else if line == "Reading pipeline descriptions from the game archive." || line.starts_with("Archive pipelines: ") {
+            self.advance(Archive, None);
+        } else if line == "Preparing recorded graphics pipelines." || line.starts_with("Pipeline warm-up:") {
+            self.advance(Pipelines, None);
+        } else if let Some((known, plan)) = line.split_once(" pipelines known, ")
+            && known.parse::<u64>().is_ok()
+        {
+            let total = plan.split_once(" to make, ").and_then(|(before, _)| before.split_whitespace().next_back())
+                .and_then(|n| n.parse().ok());
+            self.advance(Pipelines, total.map(|n| (0, n)));
+        } else if let Some(plan) = line.strip_prefix("into the pipeline library: ")
+            .or_else(|| line.strip_prefix("host pipeline library: making "))
+        {
+            // Shared-cache builds can perform two consecutive library passes, each with its own total.
+            let total = plan.split_once(" pipelines").and_then(|(n, _)| n.parse().ok());
+            *self = Self { stage: Library, counts: total.map(|n| (0, n)), available: None };
+        } else if let Some((done, total, suffix)) = prewarm_fraction(line) {
+            if suffix.starts_with(" host pipeline requests processed, ") || suffix.starts_with(" in the library, ") {
+                self.advance(Library, Some((done, total)));
+            } else if suffix.starts_with(" host pipelines available") || suffix.starts_with(" in the pipeline library in ") {
+                self.advance(Library, None);
+                if self.counts.is_none_or(|(_, goal)| goal == total) {
+                    self.available = Some((done, total));
+                }
+            } else if self.stage == Pipelines
+                && suffix.strip_prefix(", ").and_then(|s| s.strip_suffix(" s")).is_some_and(|s| s.parse::<u64>().is_ok())
+            {
+                self.advance(Pipelines, Some((done, total)));
+            }
+        } else if self.stage == Pipelines
+            && let Some((done, details)) = line.split_once(" made in ")
+            && details.contains(" have no host pipeline, ")
+            && let (Ok(done), Some((_, total))) = (done.parse(), self.counts)
+            && done <= total
+        {
+            self.advance(Pipelines, Some((done, total)));
+        }
+    }
+}
+
 const FIRST_RENDERED_FRAME: &str = "Crimson: first rendered frame.";
 
 fn first_rendered_frame(line: &str) -> bool {
@@ -66,21 +161,69 @@ fn engine_log<'a>(line: &'a str, message: &str) -> Option<&'a str> {
     line.split_once("crimson_gpu::").or_else(|| line.split_once("victory_gpu::"))?
         .1.strip_prefix(message)
 }
+
+fn dlss_present_counts(line: &str) -> Option<(u64, u64)> {
+    let (on, rest) = line.split_once(" presents with it on, ")?;
+    let (off, rest) = rest.split_once(" off, ")?;
+    let shown = rest.strip_suffix(" frames shown by it (status 0x0)")?.parse::<u64>().ok()?;
+    let (on, off) = (on.parse::<u64>().ok()?, off.parse::<u64>().ok()?);
+    if (on > 0 && shown == 0) || shown > on.saturating_mul(6) { return None; }
+    Some((on.checked_add(off)?, shown.checked_add(off)?))
+}
 const STARTUP_LOG_LINES: usize = 256;
 
 #[test]
 fn preparation_counts_survive_truncated_logs() {
     let mut p = StartupProgress::default();
     p.observe("25693 shaders in the cache, 196 do not translate, 103 s");
+    p.observe("Archive pipelines: 28164 candidates, 22001 reconstructed, 130 new journal entries.");
     for _ in 0..300 { p.observe("Pipeline progress"); }
     assert_eq!(p.cached_shaders, Some(25693));
+    assert_eq!(p.archive_pipelines, Some((22001, 28164)));
     assert_eq!(p.skipped_shaders, Some(196));
+}
+
+#[test]
+fn offline_prewarm_distinguishes_file_compile_and_library_progress() {
+    use PrewarmStage::{Archive, Library, Pipelines, Shaders, Starting};
+    let mut progress = PrewarmProgress::default();
+    progress.observe("Preloading shaders: every shader of the title is translated, then the pipelines the game");
+    assert_eq!(progress.stage, Shaders);
+    progress.observe("1000 shaders in the cache, file 1 of 1 (100 %, 0 % of bytes), 4 s");
+    assert_eq!(progress.counts, Some((1, 1)));
+    progress.observe("Reading pipeline descriptions from the game archive.");
+    assert_eq!((progress.stage, progress.counts), (Archive, None));
+    progress.observe("Pipeline warm-up: the game's archive and all recorded pipelines");
+    assert_eq!((progress.stage, progress.counts), (Pipelines, None));
+    progress.observe("26903 pipelines known, 26903 to warm, named in 18.0 s (1 have no host pipeline here); 0 made before by what is in them (key, on GPU), 3387 the same as another, 0 bad; 23516 to make, 6 processes");
+    progress.observe("2000 of 23516, 122 s");
+    progress.observe("1000 of 23516, 53 s");
+    assert_eq!(progress.counts, Some((2000, 23516)));
+    progress.observe("23516 made in 1568 s (3 have no host pipeline, 0 ended their process); ms each: median 15.6");
+    assert_eq!(progress.counts, Some((23516, 23516)));
+    progress.observe("into the pipeline library: 2261 pipelines (previously used, common or slow), 6 threads");
+    progress.observe("23000 of 23516, 1520 s");
+    assert_eq!((progress.stage, progress.counts), (Library, Some((0, 2261))));
+    progress.observe("500 of 2261 in the library, 189 s");
+    progress.observe("1000 of 2261 host pipeline requests processed, 374 s");
+    assert_eq!(progress.counts, Some((1000, 2261)));
+    progress.observe("2260 of 2261 host pipelines available in 858 s, 0 D3D12 library load hits, 10 successful StorePipeline calls");
+    assert_eq!(progress.available, Some((2260, 2261)));
+    progress.observe("into the pipeline library: 20 pipelines (previously used, common or slow), 4 threads");
+    assert_eq!((progress.counts, progress.available), (Some((0, 20)), None));
+    progress.observe("19 of 20 in the pipeline library in 8 s");
+    assert_eq!(progress.available, Some((19, 20)));
+    let next_run = PrewarmProgress::default();
+    assert_eq!((next_run.stage, next_run.counts, next_run.available), (Starting, None, None));
 }
 
 impl StartupProgress {
     fn observe(&mut self, raw: &str) {
         let line = plain_log(raw);
         let line = line.trim();
+        if let Some(prewarm) = &mut self.prewarm {
+            prewarm.observe(line);
+        }
         if line.starts_with("Preparing shaders.") {
             self.stage = self.stage.max(Stage::Preparing);
         } else if line.starts_with("Reusing shaders prepared for this archive") {
@@ -94,7 +237,13 @@ impl StartupProgress {
             self.cached_shaders = Some(count);
             self.reused_shaders = true;
             self.stage = self.stage.max(Stage::Preparing);
-        } else if line == "Preparing recorded graphics pipelines." {
+        } else if let Some(counts) = line.strip_prefix("Archive pipelines: ")
+            && let Some((candidates, rest)) = counts.split_once(" candidates, ")
+            && let Some((recovered, _)) = rest.split_once(" reconstructed, ")
+            && let (Ok(recovered), Ok(candidates)) = (recovered.parse(), candidates.parse())
+        {
+            self.archive_pipelines = Some((recovered, candidates));
+        } else if line == "Preparing recorded graphics pipelines." || line.starts_with("Pipeline warm-up:") {
             self.preparing_pipelines = true;
             self.stage = self.stage.max(Stage::Preparing);
         } else if line.starts_with("Shader preparation did not finish:") {
@@ -227,6 +376,8 @@ pub struct Metrics {
     pub frame_generation_multiplier: Option<u8>,
     #[serde(default)]
     pub frame_generation_warming: bool,
+    #[serde(default)]
+    pub waiting_for_native_fps: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -299,8 +450,9 @@ impl RunBook {
         use crimson_profiles::Tier;
         if run.game_id != game_id || run.machine.as_deref() != Some(machine)
             || run.quality_identity.as_ref() != Some(identity) { return None; }
+        let actual = run.options?;
         [Tier::Low, Tier::Medium, Tier::High].into_iter().find(|&tier|
-            run.mode == Some(tier.into()) && run.options == Some(crate::crimson::configured(tier, run.options)))
+            run.mode == Some(tier.into()) && actual == crate::crimson::configured(tier, Some(actual), actual.frame_generation))
     }
 
     pub(crate) fn last_preset(
@@ -601,6 +753,7 @@ pub struct Collector {
     estimated_fg: u64,
     frame_generation_multiplier: Option<u8>,
     frame_generation_warming: bool,
+    waiting_for_native_fps: bool,
     error: Option<String>,
     tail: Tail,
 }
@@ -630,6 +783,7 @@ impl Collector {
             estimated_fg: 0,
             frame_generation_multiplier: None,
             frame_generation_warming: false,
+            waiting_for_native_fps: false,
             error: None,
             tail: Tail::default(),
         }
@@ -721,6 +875,17 @@ impl Collector {
             self.counted_fg += count;
             self.estimated_fg += count * scale;
         }
+        if let Some(message) = engine_log(&line, "streamline: ") {
+            if message.starts_with("Crimson frame generation waiting for stable native frames")
+                || message.starts_with("Crimson native frame rate gate changed active=false")
+            {
+                self.waiting_for_native_fps = true;
+                self.frame_generation_multiplier = Some(1);
+            } else if message.starts_with("Crimson native frame rate gate changed active=true") {
+                self.waiting_for_native_fps = false;
+                self.frame_generation_multiplier = None;
+            }
+        }
         if let Some(message) = engine_log(&line, "fg: frame generation: ") {
             if message.starts_with("warming up after the first 3D upscale")
                 || message.starts_with("waiting for steady 3D inputs")
@@ -736,6 +901,24 @@ impl Collector {
                     self.frame_generation_warming = false;
                 }
             }
+        }
+        if let Some(state) = engine_log(&line, "streamline: DLSS Frame Generation: slDLSSGGetState after the present ") {
+            let field = |name| state.split_whitespace().find_map(|s| s.strip_prefix(name));
+            // Streamline also returns valid counters with its out-of-VRAM-budget warning (39).
+            if matches!(field("code="), Some("0" | "39")) && field("status=") == Some("0x0") {
+                self.frame_generation_multiplier = field("presented=").and_then(|n| n.parse().ok())
+                    .filter(|n| (1..=6).contains(n));
+                self.frame_generation_warming = false;
+            } else {
+                self.frame_generation_multiplier = None;
+            }
+        }
+        if self.scene
+            && let Some(message) = engine_log(&line, "streamline: DLSS Frame Generation: ")
+            && let Some((rendered, presented)) = dlss_present_counts(message.trim_end())
+        {
+            self.counted_fg += rendered;
+            self.estimated_fg += presented;
         }
         let trimmed = line.trim();
         if line.contains(" ERROR ")
@@ -816,6 +999,7 @@ impl Collector {
             estimated_display_fps: estimate,
             frame_generation_multiplier: self.frame_generation_multiplier,
             frame_generation_warming: self.frame_generation_warming,
+            waiting_for_native_fps: self.waiting_for_native_fps,
         }
     }
 }
@@ -1024,6 +1208,30 @@ mod tests {
         assert!(!sample.metrics().frame_generation_warming);
         sample.consume("INFO crimson_gpu::fg: frame generation: state (status 0 = working) tagged=true per=2 max=5\n");
         assert_eq!(sample.metrics().frame_generation_multiplier, Some(2));
+    }
+
+    #[test]
+    fn fused_streamline_counts_use_actual_presents_in_the_scene_including_originals() {
+        let mut sample = Collector::new(PathBuf::new(), false);
+        let counts = "INFO victory_gpu::streamline: DLSS Frame Generation: 3 presents with it on, 1 off, 6 frames shown by it (status 0x0)";
+        sample.consume(counts);
+        sample.consume(SCENE);
+        sample.consume(FRAMES);
+        sample.consume(counts);
+        sample.consume("INFO victory_gpu::streamline: DLSS Frame Generation: slDLSSGGetState after the present n=120 code=39 status=0x0 presented=2 generate_max=5");
+        assert_eq!((sample.counted_fg, sample.estimated_fg), (4, 7));
+        let metrics = sample.metrics();
+        assert_eq!(metrics.frame_generation_multiplier, Some(2));
+        sample.consume("INFO victory_gpu::streamline: DLSS Frame Generation: slDLSSGGetState after the present n=240 code=15 status=0x0 presented=2");
+        assert_eq!(sample.metrics().frame_generation_multiplier, None);
+        assert_eq!(metrics.estimated_display_fps, metrics.render_fps.map(|n| n * 7.0 / 4.0));
+        assert_eq!(dlss_present_counts("2 presents with it on, 0 off, 0 frames shown by it (status 0x0)"), None);
+        assert_eq!(dlss_present_counts("2 presents with it on, 0 off, 4 frames shown by it (status 0x2)"), None);
+        sample.consume("INFO victory_gpu::streamline: Crimson native frame rate gate changed active=false");
+        assert!(sample.metrics().waiting_for_native_fps);
+        assert_eq!(sample.metrics().frame_generation_multiplier, Some(1));
+        sample.consume("INFO victory_gpu::streamline: Crimson native frame rate gate changed active=true");
+        assert!(!sample.metrics().waiting_for_native_fps);
     }
 
     #[test]

@@ -1,4 +1,10 @@
 {
+  "archivePipelineDescriptions": {
+    "source": "https://git.gtahub.st/github/Marvisak--VIctory",
+    "revision": "63bcca43c6a00a758510398fa43096ce7e4f7df0",
+    "origin": "https://git.gtahub.st/github/Marvisak--VIctory/commit/9c58a1c35a384552bde9b4c9b169731f282a15a1",
+    "change": "Read the game's shader-pack pipeline descriptions and use the same pipeline decoder and journal as the renderer."
+  },
   "fox": {
     "source": "https://git.gtahub.st/github/readmet3xt-lab--foxhound",
     "head": "4114bdccdae9b98bcd95d991dd0c193a959fd694",
@@ -33,6 +39,12 @@
         "source": "https://git.gtahub.st/github/readmet3xt-lab--foxhound/commit/e10d6b45852b3cf0d9431c6295160a45e1c651f4",
         "change": "Inspect a texture queue snapshot outside the live lock",
         "author": "readmet3xt-lab"
+      },
+      {
+        "revision": "6b785643e8c787957a4794dbc6fd2223429e6c04",
+        "source": "https://git.gtahub.st/github/readmet3xt-lab--foxhound/pulls/533",
+        "author": "avt0m4t48",
+        "change": "Reuse the first ready batch when collecting deferred descriptor slots"
       }
     ]
   },
@@ -94,6 +106,26 @@
         "source": "https://git.gtahub.st/github/codefloe.com--TrustNo1--Darner/commit/c53423e99f626208525d9b9ac4a0856c9ec1d0ed",
         "author": "trustno1-coder",
         "change": "Claim texture uploads and descriptor heaps in submission order"
+      },
+      {
+        "revision": "a3d3e2d6f3e607a3ecc8ed2ae2423f13d470d17d",
+        "source": "https://git.gtahub.st/github/codefloe.com--TrustNo1--Darner/commit/a3d3e2d6f3e607a3ecc8ed2ae2423f13d470d17d",
+        "author": "joeypercia, andrewpozdnakov7-jpg",
+        "change": "Attribute a worker crash to its reported pipeline and retry startup failures"
+      },
+      {
+        "revision": "fa84f7e6168c9ec0b8e5245738456d5ddefcd138",
+        "source": "https://git.gtahub.st/github/codefloe.com--TrustNo1--Darner/src/tag/v2026.12.02.02/apps/darner/src/play.rs#L226",
+        "author": "trustno1-coder",
+        "change": "Use Windows thread scheduling on the tested Intel Core i9-13900K; use mode 3 sparse buffers for the low preset after an RTX 5060 native-frame comparison",
+        "pageBuffers": "https://git.gtahub.st/github/codefloe.com--TrustNo1--Darner/src/tag/v2026.12.02.02/apps/darner/src/play.rs#L96"
+      },
+      {
+        "revision": "0509cad931e7defdf5c55a0fb9baa0234a62d649",
+        "source": "https://git.gtahub.st/github/codefloe.com--TrustNo1--Darner/commit/0509cad931e7defdf5c55a0fb9baa0234a62d649",
+        "playDefault": "https://git.gtahub.st/github/codefloe.com--TrustNo1--Darner/commit/c89739685852c599899b32061007fb90ade605fc",
+        "author": "trustno1-coder",
+        "change": "Keep NVIDIA's startup virtual reservations outside the guest address window during the DLSS device handover, preventing large title allocations from failing (#238, #291)."
       }
     ]
   },

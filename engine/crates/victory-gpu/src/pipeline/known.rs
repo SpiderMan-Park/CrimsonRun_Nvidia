@@ -171,11 +171,21 @@ fn accepts_more(book: &Book, more: usize) -> bool {
 
 static BOOK: OnceLock<Option<&'static Mutex<Book>>> = OnceLock::new();
 
+fn writer_lock(dir: &Path) -> io::Result<std::fs::File> {
+    std::fs::create_dir_all(dir)?;
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
+        .open(dir.join("pipeline-recording.lock"))?;
+    lock.try_lock().map_err(io::Error::from)?;
+    Ok(lock)
+}
+
 fn book() -> Option<&'static Mutex<Book>> {
     *BOOK.get_or_init(|| {
         let dir = super::library::folder().filter(|_| on())?;
+        let writer = writer_lock(&dir).inspect_err(|e| tracing::warn!(%e, "pipeline recording is busy")).ok()?;
         let book: &'static Mutex<Book> = Box::leak(Box::new(Mutex::new(Book::new(dir.clone()))));
         let spawned = std::thread::Builder::new().name("victory-known".into()).spawn(move || {
+            let _writer = writer;
             let (keys, shaders) = read(&dir);
             tracing::info!(pipelines = keys.len(), shaders = shaders.len(), "title pipelines known from earlier runs");
             book.lock().unwrap_or_else(|e| e.into_inner()).read(keys, shaders);
@@ -186,6 +196,57 @@ fn book() -> Option<&'static Mutex<Book>> {
         });
         spawned.ok().map(|_| book)
     })
+}
+
+/// Records game-pack descriptions into the same journal the renderer reads and extends.
+/// Offline writes are synchronous and bounded. A cancelled scan can resume by record key.
+pub struct ArchiveCatalog {
+    book: Mutex<Book>,
+    _writer: std::fs::File,
+}
+
+impl ArchiveCatalog {
+    pub fn open(dir: &Path) -> io::Result<Self> {
+        let writer = writer_lock(dir)?;
+        let (keys, shaders) = read(dir);
+        let mut book = Book::new(dir.to_owned());
+        book.read(keys, shaders);
+        Ok(Self { book: Mutex::new(book), _writer: writer })
+    }
+
+    pub fn compute(&mut self, code: &[u8]) -> io::Result<bool> {
+        self.record(&[super::shader("compute", code)], None)
+    }
+
+    /// # Safety
+    /// All pointers in the stream must reference live bytecode, input elements and names.
+    pub unsafe fn graphics(&mut self, stream: &[u8]) -> io::Result<bool> {
+        let desc = super::StreamDesc { size: stream.len(), stream: stream.as_ptr() };
+        // SAFETY: the caller owns the creation stream and all the data it references.
+        let parts = unsafe { super::decode_stream(&desc, false) };
+        self.record(&parts.shaders, Some(&parts.graphics))
+    }
+
+    fn record(&mut self, shaders: &[Arc<Shader>], graphics: Option<&GraphicsState>) -> io::Result<bool> {
+        let book = self.book.get_mut().unwrap_or_else(|e| e.into_inner());
+        let (_, hash) = super::make::identity(shaders, graphics);
+        let id = *hash.as_bytes().first_chunk::<16>().expect("32-byte hash");
+        if book.keys.contains(&id) { return Ok(false) }
+        let state = graphics.map(|g| { let mut b = Vec::new(); g.put(&mut b); b });
+        book.note(id, shaders, state.as_deref());
+        if !book.keys.contains(&id) {
+            return Err(io::Error::other("archive pipeline could not be recorded"));
+        }
+        if book.pending_bytes >= 4 << 20 { self.finish()? }
+        Ok(true)
+    }
+
+    pub fn finish(&mut self) -> io::Result<()> {
+        flush(&self.book);
+        let book = self.book.get_mut().unwrap_or_else(|e| e.into_inner());
+        if !book.pending.is_empty() { return Err(io::Error::other("writing archive pipeline records failed")) }
+        Ok(())
+    }
 }
 
 /// The keys and shaders in the files in `dir`, each file cut back to its
@@ -523,6 +584,27 @@ pub fn use_translations(dir: PathBuf) {
 pub fn use_library(shaders: PathBuf) {
     super::library::use_pipeline_cache(shaders.with_file_name("pipelines"));
     crate::shader_cache::use_shader_cache(shaders);
+}
+
+/// Whether a previous adapter-scoped library was opened successfully by the current driver.
+pub fn saved_library_for_adapter() -> bool {
+    super::library::saved_for_adapter()
+}
+
+/// Starts tracking exact D3D12 load hits and successful stores for this shared pass.
+pub fn track_shared_library() {
+    super::library::track_shared_warm();
+}
+
+/// Publishes the checkpoint and returns the requested names actually available in it.
+pub fn checkpoint_shared_library<'a>(requested: &[&'a str]) -> io::Result<Vec<&'a str>> {
+    super::library::checkpoint_shared_warm(requested)
+}
+
+/// Successful D3D12 library operations in this process. Stores may be queued until a save.
+pub fn library_counts() -> (u64, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (super::library::LOADED.load(Relaxed), super::library::STORED.load(Relaxed))
 }
 
 /// Writes the library [`use_library`] filled.

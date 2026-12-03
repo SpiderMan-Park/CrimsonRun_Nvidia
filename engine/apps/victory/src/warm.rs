@@ -21,7 +21,45 @@ const LONGEST: Duration = Duration::from_secs(180);
 /// As the runs count one that takes long.
 const SLOW_MS: f64 = 1000.0;
 
-fn folder() -> Result<PathBuf> {
+/// Processes in a row that end before they begin a pipeline after which a
+/// worker stops: they did not start for want of something the system has
+/// (0xc0000142, the PC out of resources), and no pipeline is to blame.
+const STARTS: u32 = 5;
+
+/// What a worker does after a process of its own ended with `rest` left,
+/// `ended` badly or not, and `at` the pipeline it had begun and not made.
+#[derive(Debug, PartialEq)]
+enum After {
+    /// Nothing left, or it ended well.
+    Done,
+    /// The pipeline at this place in `rest` ended it: noted as bad, and
+    /// the rest goes on after it.
+    Blame(usize),
+    /// It ended before it began one: no pipeline is noted, and it is tried
+    /// again after a pause.
+    Again,
+}
+
+fn after(rest: &[usize], ended: bool, at: Option<usize>) -> After {
+    if !ended || rest.is_empty() {
+        return After::Done;
+    }
+    at.and_then(|n| rest.iter().position(|&m| m == n)).map_or(After::Again, After::Blame)
+}
+
+/// Processes in a row that ended without a pipeline made, after one that made `made` and
+/// ended between pipelines (`After::Again`): one that made progress is no failed start, and
+/// the count begins again.
+fn failed_in_a_row(before: u32, made: usize) -> u32 {
+    if made > 0 { 0 } else { before + 1 }
+}
+
+/// The pause before the `tries`th start again: 2, 4, 8 … seconds, at most 30.
+fn pause(tries: u32) -> Duration {
+    Duration::from_secs((1u64 << tries.clamp(1, 5)).min(30))
+}
+
+pub(crate) fn folder() -> Result<PathBuf> {
     let cfg = victory_core::Config::load()?;
     Ok(cfg.cache_subdir("shaders")?.with_file_name("pipelines"))
 }
@@ -51,7 +89,10 @@ fn program() -> String {
 /// `<marks> <name>`. Lines of builds that marked by the title's key under a
 /// fingerprint holding the translator are under other fingerprints.
 fn done_names<'a>(text: &'a str, marks: &str) -> HashSet<&'a str> {
-    text.lines().filter_map(|line| line.split_once(' ').filter(|(of, _)| *of == marks).map(|(_, name)| name)).collect()
+    text.lines().rev()
+        .filter_map(|line| line.split_once(' ').filter(|(of, _)| *of == marks).map(|(_, name)| name))
+        .take_while(|&name| name != "-")
+        .collect()
 }
 
 /// The pipelines of `candidates` (numbers in the file) to make: those whose
@@ -103,6 +144,7 @@ fn bad_keys<'a>(text: &'a str, fingerprint: &str) -> HashSet<&'a str> {
 /// while playing (v2026.11.29.01 to .04: "1 to make" of 60,672, discussion
 /// #3156).
 const USED_LIST_MIN: usize = 1000;
+const COMMON_PIPELINES: &str = include_str!("common-pipelines-1.0.2.1.txt");
 
 /// Most passes of one warm over the pipelines a pass left unanswered.
 const ROUNDS: usize = 5;
@@ -120,9 +162,17 @@ fn used_list_has_pipelines(list: &str, at_least: usize) -> bool {
 /// run; other read errors are not silently turned into an expensive
 /// all-pipeline warm-up.
 pub fn used_pipelines_recorded() -> Result<bool> {
+    used_records_at_least(used_list_min())
+}
+
+pub fn any_used_pipelines() -> Result<bool> {
+    used_records_at_least(1)
+}
+
+fn used_records_at_least(minimum: usize) -> Result<bool> {
     let file = folder()?.join("early-pipelines.txt");
     match std::fs::read_to_string(&file) {
-        Ok(list) => Ok(used_list_has_pipelines(&list, used_list_min())),
+        Ok(list) => Ok(used_list_has_pipelines(&list, minimum)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e).with_context(|| format!("reading {}", file.display())),
     }
@@ -136,7 +186,6 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     let began = Instant::now();
     // (A first preload on a PC no run has written pipelines down on yet: none known.)
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    victory_hle::known_pipelines::use_translations(dir.with_file_name("shaders"));
     // The driver keeps what is made here by program path and card: made by
     // another copy of this program, or on the other card of a PC with two, a
     // pipeline is not made for this one (v2026.11.27.8 made them all on an RTX
@@ -148,6 +197,12 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     // by program, so the mark is made without the program's path and any copy of this
     // program with the same translator, driver, card and samplers takes it as done.
     let shared = shared_on() && used;
+    let shaders = dir.with_file_name("shaders");
+    if shared {
+        known::use_library(shaders);
+    } else {
+        known::use_translations(shaders);
+    }
     // The quarantine (`warm-bad.txt`) follows the translator and its settings, as before.
     let (fingerprint, card) = fingerprint();
     // The done marks are by name (`known::names`): what is in a pipeline, so
@@ -161,14 +216,21 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     let done_file = dir.join("warm-done.txt");
     let bad_file = dir.join("warm-bad.txt");
     let keys = known::keys(&dir);
-    let listed = std::fs::read_to_string(&done_file).unwrap_or_default();
-    // A shared mark means "stored in the library": without the library's file it is not trusted.
-    let library_dir = library_folder(&dir, std::env::var_os("VICTORY_LIBRARY_DIR"));
-    let library_there = !shared || library_dir.join(LIBRARY_FILE).is_file();
-    if !library_there {
-        println!("VICTORY_WARM_SHARED: no {LIBRARY_FILE} in {}, earlier marks do not count", library_dir.display());
+    if keys.is_empty() {
+        println!("No pipeline records yet. Load a 3D scene once, then repeat preparation.");
+        return Ok(());
     }
-    let done = if library_there { done_names(&listed, &marks) } else { HashSet::new() };
+    let listed = std::fs::read_to_string(&done_file).unwrap_or_default();
+    let mut done = done_names(&listed, &marks);
+    let mut done_out = std::fs::OpenOptions::new().create(true).append(true).open(&done_file)?;
+    if shared && !done.is_empty() && !known::saved_library_for_adapter() {
+        // An interrupted partial rebuild must never bring the missing library's marks back.
+        writeln!(done_out, "{marks} -")?;
+        done_out.sync_data()?;
+        done.clear();
+        println!("Rebuilding shared warm entries because this adapter has no accepted saved library.");
+    }
+    let done_out = Mutex::new(done_out);
     // `--again` and `VICTORY_WARM_BAD=0`: those that ended a process are tried again too.
     let listed_bad = if again || std::env::var_os("VICTORY_WARM_BAD").is_some_and(|v| v == "0") {
         String::new()
@@ -206,7 +268,6 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     );
     let total = all.len();
     let state = Mutex::new((Vec::<f64>::new(), 0usize, 0usize));
-    let done_out = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(&done_file)?);
     // (Read back by the runs: these are made beside the others, not before.)
     let made = Mutex::new(Vec::<usize>::new());
     let slow_out = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(dir.join("slow-pipelines.txt"))?);
@@ -224,10 +285,11 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
         std::thread::scope(|s| {
             for _ in 0..jobs.min(chunks.len()) {
                 s.spawn(|| {
-                    while let Some(&chunk) = chunks.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    'chunks: while let Some(&chunk) = chunks.get(next.fetch_add(1, Ordering::Relaxed)) {
                         let mut rest = chunk;
+                        let mut failed_starts = 0;
                         while !rest.is_empty() {
-                            let (made, ended) = child(rest, |n, ms, there| {
+                            let (made, ended, at) = child(rest, |n, ms, there| {
                                 if ms >= SLOW_MS {
                                     let _ = writeln!(lock(&slow_out), "\n{} {ms:.0}", keys[n]);
                                 }
@@ -253,16 +315,34 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
                                 }
                             });
                             rest = &rest[made.min(rest.len())..];
-                            match (ended, rest.split_first()) {
-                                (Some(why), Some((&n, after))) => {
-                                    // The one it was at.
+                            match after(rest, ended.is_some(), at) {
+                                After::Done => break,
+                                After::Blame(i) => {
+                                    let n = rest[i];
+                                    let why = ended.unwrap_or_default();
                                     println!("pipeline {n} {}: {why}", keys[n]);
                                     let _ = writeln!(lock(&bad_out), "{} fp={fingerprint} {why}", keys[n]);
                                     lock(&answered).insert(n);
                                     lock(&state).2 += 1;
-                                    rest = after;
+                                    rest = &rest[i + 1..];
+                                    failed_starts = 0;
                                 }
-                                _ => break,
+                                After::Again => {
+                                    failed_starts = failed_in_a_row(failed_starts, made);
+                                    if failed_starts == 0 {
+                                        continue;
+                                    }
+                                    let why = ended.unwrap_or_default();
+                                    if failed_starts >= STARTS {
+                                        println!(
+                                            "a process to make pipelines ended {STARTS} times before it began one ({why}): this worker stops for this round"
+                                        );
+                                        break 'chunks;
+                                    }
+                                    let delay = pause(failed_starts);
+                                    println!("a process to make pipelines ended before it began one ({why}); again in {} s", delay.as_secs());
+                                    std::thread::sleep(delay);
+                                }
                             }
                         }
                     }
@@ -279,7 +359,6 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
             break;
         }
         if todo.len() == before || round == ROUNDS {
-            println!("{} pipelines were not made (their processes ended early); the next preload tries them again", todo.len());
             break;
         }
         println!("{} pipelines were not made (their processes ended early); making them again, round {} of {ROUNDS}", todo.len(), round + 1);
@@ -305,20 +384,12 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
             fill_library(&dir, &names, &marks, &made, &done_out)?;
         }
     }
+    anyhow::ensure!(
+        todo.is_empty(),
+        "pipeline preparation incomplete (unanswered entries: {}). Completed entries are kept for the next preload",
+        todo.len()
+    );
     Ok(())
-}
-
-/// The library's file in the pipelines folder (`pipeline/library.rs`).
-const LIBRARY_FILE: &str = "host-pipelines.bin";
-
-/// The folder that holds the library's file: `VICTORY_LIBRARY_DIR` when it names one (a
-/// library shared by several cache folders, as proposed upstream in #1583), else the
-/// pipelines folder. The done marks stay in the pipelines folder either way.
-fn library_folder(pipelines: &Path, shared_dir: Option<std::ffi::OsString>) -> PathBuf {
-    match shared_dir {
-        Some(d) if !d.is_empty() => PathBuf::from(d),
-        _ => pipelines.to_path_buf(),
-    }
 }
 
 /// `VICTORY_WARM_SHARED=1`: `warm --used` stores what it makes in the host pipeline library
@@ -335,7 +406,8 @@ fn mark_fingerprint(base: &str, program: &str, card: &str, shared: bool) -> Stri
     let mut h = blake3::Hasher::new();
     h.update(base.as_bytes());
     if shared {
-        h.update(b"shared-library");
+        // Previous versions marked success creating a PSO even when its StorePipeline failed.
+        h.update(b"shared-library-confirmed-v2");
     } else {
         h.update(program.as_bytes());
     }
@@ -360,39 +432,50 @@ fn fill_library(
     let began = Instant::now();
     let cfg = victory_core::Config::load()?;
     known::use_library(cfg.cache_subdir("shaders")?);
+    known::track_shared_library();
     let threads = std::env::var("VICTORY_WARM_LIBRARY_THREADS")
         .ok()
         .and_then(|v| v.trim().parse::<usize>().ok())
         .unwrap_or(THREADS)
         .clamp(1, 16);
-    let (count, stored) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let (count, available, marked) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
     let pending = Mutex::new(Vec::<usize>::new());
+    let checkpoint = Mutex::new(Ok::<(), std::io::Error>(()));
     let flush = || {
-        // Taken before the save: everything in the list was stored before it was put there.
+        let mut result = lock(&checkpoint);
+        if result.is_err() { return }
+        // Other workers can finish while this checkpoint publishes. Their names stay pending.
         let taken = std::mem::take(&mut *lock(&pending));
-        known::keep_library();
-        let mut out = lock(done_out);
-        for name in taken.iter().filter_map(|n| names.get(n)) {
-            let _ = writeln!(out, "{marks} {name}");
-        }
+        if taken.is_empty() { return }
+        let requested: Vec<&str> = taken.iter().filter_map(|n| names.get(n).map(String::as_str)).collect();
+        *result = known::checkpoint_shared_library(&requested).and_then(|confirmed| {
+            if confirmed.is_empty() { return Ok(()) }
+            let mut out = lock(done_out);
+            for name in &confirmed {
+                writeln!(out, "{marks} {name}")?;
+            }
+            out.sync_data()?;
+            marked.fetch_add(confirmed.len(), Ordering::Relaxed);
+            Ok(())
+        });
     };
     println!("host pipeline library: making {} pipelines on {threads} threads", made.len());
     std::thread::scope(|s| -> Result<()> {
         for t in 0..threads {
             let these: Vec<usize> = made.iter().copied().skip(t).step_by(threads).collect();
-            let (count, stored, pending, flush) = (&count, &stored, &pending, &flush);
+            let (count, available, pending, flush) = (&count, &available, &pending, &flush);
             spawn_library_worker(s, t, move || {
                 let mut last = None;
                 known::make(dir, &these, |n, came| match came {
                     None => last = Some(n),
                     Some((_, there)) => {
                         if there && last == Some(n) {
-                            stored.fetch_add(1, Ordering::Relaxed);
+                            available.fetch_add(1, Ordering::Relaxed);
                             lock(pending).push(n);
                         }
                         let c = count.fetch_add(1, Ordering::Relaxed) + 1;
                         if c.is_multiple_of(250) {
-                            println!("{c} of {} in the library, {:.0} s", made.len(), began.elapsed().as_secs_f64());
+                            println!("{c} of {} host pipeline requests processed, {:.0} s", made.len(), began.elapsed().as_secs_f64());
                         }
                         if c.is_multiple_of(SAVE_EVERY) {
                             flush();
@@ -404,10 +487,12 @@ fn fill_library(
         Ok(())
     })?;
     flush();
+    checkpoint.into_inner().unwrap_or_else(|e| e.into_inner()).context("saving the shared warm checkpoint")?;
     println!(
-        "host pipeline library: {} of {} stored and marked, {:.0} s",
-        stored.load(Ordering::Relaxed),
+        "{} of {} host pipelines available, {} names confirmed in the saved library, {:.0} s",
+        available.load(Ordering::Relaxed),
         made.len(),
+        marked.load(Ordering::Relaxed),
         began.elapsed().as_secs_f64()
     );
     Ok(())
@@ -446,7 +531,7 @@ fn spawn_library_worker<'scope, 'env>(
 /// them and they come quickly; those that ended a process are left out. Not
 /// all the known ones: one process holding the compiler's memory for 88,000
 /// pipelines is what `AT_ONCE` keeps `run` from.
-pub fn into_library(jobs: Option<usize>) -> Result<()> {
+pub fn into_library(jobs: Option<usize>, include_common: bool) -> Result<()> {
     let dir = folder()?;
     let cfg = victory_core::Config::load()?;
     known::use_library(cfg.cache_subdir("shaders")?);
@@ -458,16 +543,28 @@ pub fn into_library(jobs: Option<usize>) -> Result<()> {
     let bad = bad_keys(&bad, &fingerprint().0);
     let early: HashSet<&str> = early.lines().collect();
     let slow: HashSet<&str> = slow.lines().filter_map(|l| l.split(' ').next()).filter(|k| !k.is_empty()).collect();
+    // Only content identifiers from play that also matched the archive recipe byte for byte.
+    // All shader bytes and pipeline state still come from this installation.
+    let common: HashSet<&str> = if include_common {
+        COMMON_PIPELINES.lines().collect()
+    } else {
+        HashSet::new()
+    };
     let mut all: Vec<usize> = (0..keys.len())
         .filter(|&n| {
             let key = keys[n].as_str();
-            !bad.contains(key) && (early.contains(key) || slow.contains(key))
+            !bad.contains(key) && (early.contains(key) || common.contains(key) || slow.contains(key))
         })
         .collect();
-    all.sort_by_key(|&n| (!early.contains(keys[n].as_str()), &keys[n]));
+    all.sort_by_key(|&n| (!early.contains(keys[n].as_str()), !common.contains(keys[n].as_str()), &keys[n]));
+    if include_common {
+        let matched = all.iter().filter(|&&n| common.contains(keys[n].as_str())).count();
+        println!("{matched} bundled common pipeline IDs matched recipes in this game.");
+    }
     let threads = library_workers(jobs, all.len());
-    println!("into the pipeline library: {} pipelines (loading and slow ones), {threads} threads", all.len());
+    println!("into the pipeline library: {} pipelines (previously used, common or slow), {threads} threads", all.len());
     let began = Instant::now();
+    let (hits_before, stores_before) = known::library_counts();
     let (count, made) = (AtomicUsize::new(0), AtomicUsize::new(0));
     std::thread::scope(|s| -> Result<()> {
         for t in 0..threads {
@@ -479,7 +576,7 @@ pub fn into_library(jobs: Option<usize>) -> Result<()> {
                     made.fetch_add(usize::from(there), Ordering::Relaxed);
                     let n = count.fetch_add(1, Ordering::Relaxed) + 1;
                     if n.is_multiple_of(500) {
-                        println!("{n} of {total} in the library, {:.0} s", began.elapsed().as_secs_f64());
+                        println!("{n} of {total} host pipeline requests processed, {:.0} s", began.elapsed().as_secs_f64());
                     }
                 });
             })?;
@@ -487,11 +584,13 @@ pub fn into_library(jobs: Option<usize>) -> Result<()> {
         Ok(())
     })?;
     known::keep_library();
+    let (hits, stores) = known::library_counts();
     println!(
-        "{} of {} in the pipeline library in {:.0} s",
+        "{} of {} host pipelines available in {:.0} s, {} D3D12 library load hits, {} successful StorePipeline calls",
         made.load(Ordering::Relaxed),
         all.len(),
-        began.elapsed().as_secs_f64()
+        began.elapsed().as_secs_f64(),
+        hits - hits_before, stores - stores_before
     );
     Ok(())
 }
@@ -500,8 +599,10 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Has a process make `these`; how many it made, and how it ended if not well.
-fn child(these: &[usize], mut each: impl FnMut(usize, f64, bool)) -> (usize, Option<String>) {
+/// Has a process make `these`; how many it made, how it ended if not well,
+/// and the one it had begun and not made (none: it ended between them, or
+/// before it began any).
+fn child(these: &[usize], mut each: impl FnMut(usize, f64, bool)) -> (usize, Option<String>, Option<usize>) {
     let list: Vec<String> = these.iter().map(usize::to_string).collect();
     let spawned = std::env::current_exe().and_then(|exe| {
         use std::os::windows::process::CommandExt;
@@ -514,12 +615,22 @@ fn child(these: &[usize], mut each: impl FnMut(usize, f64, bool)) -> (usize, Opt
             .creation_flags(IDLE_PRIORITY_CLASS)
             .spawn()
     });
-    let Ok(mut process) = spawned else { return (these.len(), None) };
-    let Some(out) = process.stdout.take() else { return (these.len(), None) };
+    // (A process that could not be started made none: it is a failed start, tried again,
+    // not a chunk taken as made.)
+    let mut process = match spawned {
+        Ok(process) => process,
+        Err(e) => return (0, Some(format!("not started: {e}")), None),
+    };
+    let Some(out) = process.stdout.take() else {
+        let _ = process.kill();
+        let _ = process.wait();
+        return (0, Some("no output from the process".into()), None);
+    };
     let process = Mutex::new(process);
     let (heard, over) = (Mutex::new(Instant::now()), AtomicBool::new(false));
     let hung = AtomicBool::new(false);
     let mut made = 0;
+    let mut at = None;
     std::thread::scope(|s| {
         s.spawn(|| {
             while !over.load(Ordering::Relaxed) {
@@ -534,11 +645,15 @@ fn child(these: &[usize], mut each: impl FnMut(usize, f64, bool)) -> (usize, Opt
         for line in BufReader::new(out).lines().map_while(Result::ok) {
             *lock(&heard) = Instant::now();
             let mut words = line.split(' ');
-            if words.next() == Some("made")
+            let word = words.next();
+            if word == Some("at") {
+                at = words.next().and_then(|n| n.parse::<usize>().ok());
+            } else if word == Some("made")
                 && let (Some(n), Some(ms), Some(there)) = (words.next(), words.next(), words.next())
                 && let (Ok(n), Ok(ms)) = (n.parse(), ms.parse())
             {
                 made += 1;
+                at = None;
                 each(n, ms, there == "1");
             }
         }
@@ -547,14 +662,14 @@ fn child(these: &[usize], mut each: impl FnMut(usize, f64, bool)) -> (usize, Opt
     let status = lock(&process).wait();
     let well = status.as_ref().is_ok_and(|s| s.success());
     if well {
-        return (these.len(), None);
+        return (these.len(), None, None);
     }
     let why = if hung.load(Ordering::Relaxed) {
         format!("hung for {} s", LONGEST.as_secs())
     } else {
         status.map_or_else(|e| e.to_string(), |s| format!("{s}"))
     };
-    (made, Some(why))
+    (made, Some(why), at)
 }
 
 /// What such a process does.
@@ -644,14 +759,22 @@ mod tests {
         assert!(super::used_list_has_pipelines(&line.repeat(super::USED_LIST_MIN), super::USED_LIST_MIN));
     }
 
-    use std::path::Path;
+    #[test]
+    fn bundled_common_pipelines_are_unique_ordered_content_ids() {
+        let ids: Vec<_> = super::COMMON_PIPELINES.lines().collect();
+        assert_eq!(ids.len(), 2153);
+        assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(ids.iter().all(|id| id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit())));
+    }
 
     #[test]
-    fn library_folder_follows_a_shared_folder_when_named() {
-        let here = Path::new("pipelines");
-        assert_eq!(library_folder(here, None), here);
-        assert_eq!(library_folder(here, Some("".into())), here);
-        assert_eq!(library_folder(here, Some("shared".into())), Path::new("shared"));
+    fn a_partial_rebuild_does_not_revive_receipts_from_a_lost_library() {
+        let before = "adapter old1\nadapter old2\nother keep\n";
+        let after_loss = format!("{before}adapter -\n");
+        assert!(done_names(&after_loss, "adapter").is_empty());
+        let partial = format!("{after_loss}adapter recreated\n");
+        assert_eq!(done_names(&partial, "adapter"), HashSet::from(["recreated"]));
+        assert_eq!(done_names(&partial, "other"), HashSet::from(["keep"]));
     }
 
     #[test]
@@ -733,5 +856,40 @@ mod tests {
         assert_ne!(a, mark_fingerprint("driver2+samplers", "p", "card", false));
         assert_ne!(a, mark_fingerprint("driver+samplers", "p2", "card", false));
         assert_ne!(a, mark_fingerprint("driver+samplers", "p", "card2", false));
+    }
+
+    /// A process that ended at a pipeline it had begun blames that one, where
+    /// it lies in what is left (pipelines with no entry are passed over
+    /// without a line, so it need not be the first).
+    #[test]
+    fn the_pipeline_a_process_ended_in_is_blamed() {
+        assert_eq!(after(&[7, 8, 9], true, Some(7)), After::Blame(0));
+        assert_eq!(after(&[7, 8, 9], true, Some(9)), After::Blame(2));
+        assert_eq!(after(&[7, 8, 9], false, None), After::Done);
+        assert_eq!(after(&[], true, Some(7)), After::Done);
+    }
+
+    /// One that ended before it began a pipeline (0xc0000142 with the PC out
+    /// of resources) blames none and is tried again after a pause.
+    #[test]
+    fn a_process_that_never_began_blames_no_pipeline() {
+        assert_eq!(after(&[7, 8, 9], true, None), After::Again);
+        assert_eq!(after(&[7, 8, 9], true, Some(42)), After::Again);
+        assert_eq!(pause(1), Duration::from_secs(2));
+        assert_eq!(pause(2), Duration::from_secs(4));
+        assert_eq!(pause(4), Duration::from_secs(16));
+        assert_eq!(pause(9), Duration::from_secs(30));
+    }
+
+    /// Only processes that made no pipeline count toward stopping a worker: five that each
+    /// made one and ended between two never stop it, and one with progress after four empty
+    /// ones starts the count again (@ANDREANIADS's two sequences on #1931).
+    #[test]
+    fn a_process_that_made_pipelines_is_no_failed_start() {
+        let run = |made: &[usize]| made.iter().fold(0, |n, &m| failed_in_a_row(n, m));
+        assert_eq!(run(&[1, 1, 1, 1, 1]), 0);
+        assert_eq!(run(&[0, 0, 0, 0, 1]), 0);
+        assert_eq!(run(&[0, 0, 0, 0, 0]), STARTS);
+        assert_eq!(run(&[0, 0, 1, 0, 0]), 2);
     }
 }

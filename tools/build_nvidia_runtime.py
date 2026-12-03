@@ -1,4 +1,4 @@
-"""Embed the six verified x64 DLLs from NVIDIA Streamline 2.14.16 for offline use."""
+"""Embed the verified x64 DLSS and frame generation DLLs from NVIDIA Streamline 2.14.16."""
 
 from argparse import ArgumentParser
 from hashlib import sha256

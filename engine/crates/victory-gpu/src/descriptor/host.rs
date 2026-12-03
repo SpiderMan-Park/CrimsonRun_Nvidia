@@ -6506,7 +6506,13 @@ impl HostHeap {
         let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = Vec::new();
         while waiting.front().is_some_and(|(written, _)| written + COPIED_GRACE <= frame) {
-            out.extend(waiting.pop_front().into_iter().flat_map(|(_, slots)| slots));
+            if let Some((_, mut slots)) = waiting.pop_front() {
+                if out.is_empty() {
+                    out = slots;
+                } else {
+                    out.append(&mut slots);
+                }
+            }
         }
         drop(waiting);
         out.sort_unstable();
@@ -9587,6 +9593,21 @@ mod tests {
         assert!(!hurry_due(1, true, 4, 4), "the count reached");
         assert!(!hurry_due(1, true, 5, 4), "the count reached, noted");
         assert!(!hurry_due(1, true, 0, 0), "VICTORY_HURRY_PASSES=0");
+    }
+
+    #[test]
+    fn copied_slots_reuse_the_ready_batch_and_keep_later_frames_queued() {
+        let Some(heap) = HostHeap::new_with(false, 8, Some(16), None) else { return };
+        let slots = vec![3, 1, 3, 2];
+        let allocation = slots.as_ptr();
+        heap.copied_wait(4, Vec::new());
+        heap.copied_wait(4, slots);
+        heap.copied_wait(8, vec![5, 4]);
+        assert!(heap.copied_before(7).is_empty());
+        let ready = heap.copied_before(8);
+        assert_eq!(ready, [1, 2, 3]);
+        assert_eq!(ready.as_ptr(), allocation);
+        assert_eq!(heap.copied_before(12), [4, 5]);
     }
 
     /// A constant buffer view larger than the host takes is cut to what it

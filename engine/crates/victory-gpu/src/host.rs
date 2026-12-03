@@ -19530,6 +19530,8 @@ impl Host {
                     base: (texture, state_u32),
                     overlay: overlay.filter(|_| composed),
                     size: [width, height],
+                    // SAFETY: a read-only query. Native-only play skips the window query.
+                    foreground: !crate::streamline::framegen_asked() || GetForegroundWindow() == p.hwnd,
                 },
                 video,
             );

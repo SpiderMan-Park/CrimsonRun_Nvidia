@@ -228,7 +228,7 @@ export function installDemo() {
             presets: {
               low: { ...preferences(30) },
               medium: { ...preferences(40), console: "seriesX", seriesXOutput: "performance1080" },
-              high: { ...preferences(60), console: "seriesX" },
+              high: { ...preferences(60), console: "seriesX", ...saved?.tuning?.highPreset },
             },
             recommendedMode: "low",
             reason: "smallGpu",

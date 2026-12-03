@@ -97,6 +97,7 @@ export function CrimsonLaunchView(props: { game: Game | null; hidden: boolean })
   const libraryBanner = () => fileUrl(props.game?.artwork.banner ?? props.game?.artwork.cover);
   const installBanner = () => fileUrl(details()?.banner);
   const choices = () => modes;
+  const highPreset = () => mode() === "high" || (mode() === "auto" && details()?.recommendedMode === "high");
   const saved = () => props.game?.crimsonLaunchOptions;
   const customReady = () => {
     const options = saved();
@@ -359,7 +360,7 @@ export function CrimsonLaunchView(props: { game: Game | null; hidden: boolean })
                           <p>{translate(reasons[data().reason])}</p>
                         </div>
                         <dl class="crimson-profile-specs">
-                          <div><dt>{translate("Textures")}</dt><dd>{crimsonTextureLabel(options())}</dd></div>
+                          <div><dt>{translate("Textures")}</dt><dd>{crimsonTextureLabel(options(), highPreset())}</dd></div>
                           <div>
                             <dt>{translate("Image processing")}</dt>
                             <dd>{crimsonImageLabel(options())}</dd>
@@ -393,6 +394,7 @@ export function CrimsonLaunchView(props: { game: Game | null; hidden: boolean })
                       initial={selectedOptions() ?? recommendedCrimsonOptions(data())}
                       previous={customReady() ? saved() ?? undefined : undefined}
                       custom={mode() === "custom"}
+                      highPreset={highPreset()}
                       recommended={recommendedCrimsonOptions(data())}
                       hardware={data()}
                       onUse={(custom) => {

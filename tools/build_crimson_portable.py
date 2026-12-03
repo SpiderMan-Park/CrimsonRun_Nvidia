@@ -46,7 +46,7 @@ def verify_streamline(assets):
         return False
     files = json.loads((assets / "nvidia-streamline-2.14.16.json").read_bytes())
     if [f["name"] for f in files] != [
-        "nvngx_dlssg.dll", "sl.common.dll", "sl.dlss_g.dll",
+        "nvngx_dlss.dll", "nvngx_dlssg.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll",
         "sl.interposer.dll", "sl.pcl.dll", "sl.reflex.dll",
     ]:
         raise ValueError("Unexpected files in the optional Streamline distribution")

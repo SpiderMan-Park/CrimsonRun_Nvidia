@@ -69,6 +69,7 @@ pub fn install(directory: &Path) -> Result<(), String> {
         "license.txt",
         include_bytes!("../assets/nvidia-streamline-license.txt").to_vec(),
     ));
+    files.push(("nvngx_dlss.license.txt", include_bytes!("../assets/nvngx_dlss.license.txt").to_vec()));
     publish(directory, files)?;
     if !missing(directory).is_empty() {
         return Err("The installed NVIDIA components could not be verified.".into());
@@ -159,8 +160,9 @@ mod tests {
     #[test]
     fn installs_the_verified_embedded_runtime() {
         let directory = tempfile::tempdir().unwrap();
-        assert_eq!(missing(directory.path()).len(), 9);
+        assert_eq!(missing(directory.path()).len(), manifest().len());
         install(directory.path()).unwrap();
+        assert!(directory.path().join("nvngx_dlss.license.txt").is_file());
         assert!(missing(directory.path()).is_empty());
         for dll in manifest() {
             let file = fs::read(directory.path().join(dll.name)).unwrap();

@@ -1179,13 +1179,42 @@ pub(crate) extern "system" fn create_stream(
     if desc.stream.is_null() {
         return E_INVALIDARG;
     }
+    #[cfg(windows)]
+    let event = loose_trace::begin(loose_trace::Operation::Stream);
+    #[cfg(windows)]
+    let trace_root = event.is_some();
+    #[cfg(not(windows))]
+    let trace_root = false;
+    // SAFETY: the game owns the description and all pointed-to input for this call.
+    let parts = unsafe { decode_stream(desc, trace_root) };
+    #[cfg(windows)]
+    let trace = event.map(|event| loose_trace::Created::new(event, parts.root, &parts.shaders));
+    hand_out(
+        parts.shaders,
+        #[cfg(windows)]
+        Some(Box::new(parts.graphics)),
+        #[cfg(windows)]
+        trace,
+        iid,
+        out,
+    )
+}
+
+struct StreamParts {
+    shaders: Vec<Arc<Shader>>,
+    #[cfg(windows)]
+    graphics: host::GraphicsState,
+    #[cfg(windows)]
+    root: usize,
+}
+
+/// Both the game and the archive builder pass live bytecode and input-layout pointers.
+unsafe fn decode_stream(desc: &StreamDesc, _trace_root: bool) -> StreamParts {
     let mut shaders = Vec::new();
     #[cfg(windows)]
     let mut graphics = host::GraphicsState::default();
     #[cfg(windows)]
     let mut has_depth_stencil = false;
-    #[cfg(windows)]
-    let event = loose_trace::begin(loose_trace::Operation::Stream);
     #[cfg(windows)]
     let mut root = 0;
     let mut at = 0;
@@ -1216,7 +1245,7 @@ pub(crate) extern "system" fn create_stream(
             shaders.extend(copy(stage, &code));
         }
         #[cfg(windows)]
-        if kind == 0 && event.is_some() && size <= desc.size - at {
+        if kind == 0 && _trace_root {
             root = loose_trace::stream_root(desc.stream, at + 8);
         }
         #[cfg(windows)]
@@ -1231,17 +1260,13 @@ pub(crate) extern "system" fn create_stream(
     }
     #[cfg(windows)]
     graphics.apply_stream_defaults(has_depth_stencil);
-    #[cfg(windows)]
-    let trace = event.map(|event| loose_trace::Created::new(event, root, &shaders));
-    hand_out(
+    StreamParts {
         shaders,
         #[cfg(windows)]
-        Some(Box::new(graphics)),
+        graphics,
         #[cfg(windows)]
-        trace,
-        iid,
-        out,
-    )
+        root,
+    }
 }
 
 #[cfg(all(test, windows))]

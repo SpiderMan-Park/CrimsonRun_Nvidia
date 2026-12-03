@@ -47,6 +47,10 @@ export function crimsonPlanLabel(options: CrimsonLaunchOptions): string {
 }
 
 export function crimsonImageLabel(options: CrimsonLaunchOptions): string {
+  if (options.frameGeneration > 1) return translate("DLSS Quality · {output}", {
+    output: options.console === "seriesS" || options.seriesXOutput === "performance1080" ? "1080p"
+      : options.seriesXOutput === "dynamic1440" ? "1440p" : translate("Original game output"),
+  });
   if (options.console === "seriesS") return translate("In-game temporal upscaling");
   switch (options.seriesXOutput) {
     case "performance1080": return translate("1080p output target");
@@ -60,7 +64,7 @@ export function crimsonModeLabel(mode: CrimsonMode): string {
   return translate(names[mode]);
 }
 
-export function crimsonTextureLabel(options: CrimsonLaunchOptions): string {
-  return translate(options.console === "seriesS" ? "Half-size textures"
+export function crimsonTextureLabel(options: CrimsonLaunchOptions, highPreset: boolean): string {
+  return translate(highPreset ? "Full textures" : options.console === "seriesS" ? "Half-size textures"
     : options.seriesXOutput === "performance1080" ? "Medium textures" : "Full textures");
 }

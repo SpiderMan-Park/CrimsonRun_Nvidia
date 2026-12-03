@@ -45,6 +45,7 @@ const sampled = (run: CrimsonRun) => run.metrics.frames
   : "—";
 
 function generationStatus(run: CrimsonRun): string {
+  if (run.metrics.waitingForNativeFps) return translate("Native frames only · waiting for stable frame times");
   const multiplier = run.metrics.frameGenerationMultiplier;
   if (multiplier && multiplier > 1) {
     return translate("Measured {count}× output", { count: multiplier });
@@ -70,13 +71,45 @@ const measures: { label: Message; value: (run: CrimsonRun) => string }[] = [
   { label: "Sample coverage", value: sampled },
 ];
 
+function prewarmStep(status: CrimsonCacheStatus) {
+  const progress = status.progress;
+  if (!progress || (status.phase !== "running" && status.phase !== "completed")) return;
+  const number = (n: number) => n.toLocaleString(language());
+  if (progress.available && progress.available[1] > 0) {
+    const [ready, total] = progress.available;
+    return translate(status.phase === "completed"
+      ? "Precompilation finished · {ready} / {total} host pipelines available"
+      : "3/3 · Finishing library preparation · {ready} / {total} host pipelines available",
+      { ready: number(ready), total: number(total) });
+  }
+  if (status.phase !== "running") return;
+  const counts = progress.counts;
+  switch (progress.stage) {
+    case "shaders":
+      return counts && counts[1] > 0
+        ? translate("1/3 · Preparing shaders · reading file {current} of {total}", { current: number(counts[0]), total: number(counts[1]) })
+        : translate("1/3 · Preparing shaders");
+    case "archive":
+      return translate("1/3 · Reading pipeline descriptions from the game archive");
+    case "pipelines":
+      if (counts?.[1] === 0) return translate("2/3 · No pipelines to compile this pass");
+      return counts
+        ? translate("2/3 · Compiling pipelines · {done} / {total} requests processed", { done: number(counts[0]), total: number(counts[1]) })
+        : translate("2/3 · Preparing graphics pipelines");
+    case "library":
+      return counts && counts[1] > 0
+        ? translate("3/3 · Writing the local pipeline library · {done} / {total} requests processed", { done: number(counts[0]), total: number(counts[1]) })
+        : translate("3/3 · Writing the local pipeline library");
+  }
+}
+
 function CrimsonCachePanel(props: { gameId: string }) {
   const [status, setStatus] = createSignal<CrimsonCacheStatus>({ phase: "idle", lines: [] });
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   const running = () => status().phase === "running";
   const [full, setFull] = createSignal(false);
-  const emptyBook = () => status().lines.some((s) => s.includes("no pipeline records yet"));
+  const emptyBook = () => status().lines.some((s) => s.toLowerCase().includes("no pipeline records yet"));
   const noUsed = () => !status().full && status().lines.some((s) => s.includes("pipelines known, 0 to warm"));
 
   const playing = () => !!store.running[props.gameId] || !!store.launching[props.gameId];
@@ -87,14 +120,27 @@ function CrimsonCachePanel(props: { gameId: string }) {
     paused: "Precompilation paused. Finished entries are kept.",
     failed: "Precompilation could not finish. See the log for details.",
   };
+  const statusMessage = () => {
+    const current = status();
+    const step = prewarmStep(current);
+    if (step) return step;
+    if (current.phase === "completed") {
+      if (emptyBook()) return translate("Shader pass finished. No pipeline records yet. Play once, then prepare again.");
+      if (noUsed()) return translate("No previously used pipelines found. Play a scene or select all known pipelines.");
+    }
+    return translate(messages[current.phase]);
+  };
 
   let request = 0;
   async function refresh(action?: "start" | "startAll" | "pause") {
     const current = ++request;
+    const starting = action === "start" || action === "startAll";
+    const previous = status();
     if (action) setBusy(true);
+    if (starting) setStatus({ phase: "idle", lines: [] });
     try {
       const game = store.games.find((entry) => entry.id === props.gameId);
-      const mode = (action === "start" || action === "startAll") && game ? selectedCrimsonMode(game) : undefined;
+      const mode = starting && game ? selectedCrimsonMode(game) : undefined;
       const result = await api.crimsonCache(props.gameId, action, mode);
       if (current === request) {
         if (result.full != null && result.phase !== "idle") setFull(result.full);
@@ -102,7 +148,10 @@ function CrimsonCachePanel(props: { gameId: string }) {
         setError("");
       }
     } catch (failure) {
-      if (current === request) setError(errorText(failure));
+      if (current === request) {
+        if (starting) setStatus(previous);
+        setError(errorText(failure));
+      }
     } finally {
       if (action) setBusy(false);
     }
@@ -132,16 +181,13 @@ function CrimsonCachePanel(props: { gameId: string }) {
             {translate("All known pipelines")}
           </button>
         </div>
-        <p class="panel-note">{translate("Both modes scan the shader archive and reuse compatible results. Enter a 3D scene once to record pipelines.")}</p>
+        <p class="panel-note">{translate("You can prepare the game archive before your first launch. Compatible results are reused.")}</p>
         <p class="panel-note">{translate(full()
-          ? "Prepares every buildable recorded variant. This can take hours. New scenes can still need new pipelines."
-          : "Starts with pipelines drawn during earlier sessions. Completed work survives a pause.")}</p>
+          ? "Includes pipelines from the game archive and earlier sessions. This can take hours."
+          : "Uses pipelines drawn during earlier sessions. On a first visit, it prepares the game archive.")}</p>
       </div>
       <Show when={status().phase !== "idle"}>
-        <p class="panel-note" role="status">{translate(emptyBook()
-          ? "Shader pass finished. No pipeline records yet. Play once, then prepare again."
-          : noUsed() ? "No previously used pipelines found. Play a scene or select all known pipelines."
-          : messages[status().phase])}</p>
+        <p class="panel-note" role="status">{statusMessage()}</p>
       </Show>
       <Show when={status().cachedShaders != null}>
         <p class="panel-note">
@@ -151,6 +197,11 @@ function CrimsonCachePanel(props: { gameId: string }) {
           </Show>
         </p>
       </Show>
+      <Show when={status().archivePipelines}>{(counts) => (
+        <p class="panel-note">{translate("{ready} of {total} archive pipeline descriptions reconstructed", {
+          ready: counts()[0], total: counts()[1],
+        })}</p>
+      )}</Show>
       <Show when={status().options}>{(options) => (
         <p class="panel-note">
           {translate("Launch configuration")} · {translate(options().console === "seriesS" ? "Series S" : "Series X")} · {crimsonImageLabel(options())}

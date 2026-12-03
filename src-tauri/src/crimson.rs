@@ -361,15 +361,16 @@ pub fn status(game: Option<&Game>) -> Result<Status, String> {
     let frame_generation_supported = frame_generation_limit > 1;
     let (tier, reason) = crimson_profiles::recommend(&hardware);
     let recommended_mode = tier.into();
+    let saved = game.and_then(|g| g.crimson_launch_options);
     Ok(Status {
         frame_generation_available: runtime_ready && frame_generation_supported,
         frame_generation_supported,
         frame_generation_limit,
         custom_options_available,
         presets: Presets {
-            low: configured(Tier::Low, game.and_then(|g| g.crimson_launch_options)),
-            medium: configured(Tier::Medium, game.and_then(|g| g.crimson_launch_options)),
-            high: configured(Tier::High, game.and_then(|g| g.crimson_launch_options)),
+            low: configured(Tier::Low, saved, frame_generation_limit),
+            medium: configured(Tier::Medium, saved, frame_generation_limit),
+            high: configured(Tier::High, saved, frame_generation_limit),
         },
         hardware,
         requirements,
@@ -428,12 +429,16 @@ pub(crate) fn tier_options(tier: Tier) -> CrimsonLaunchOptions {
 }
 
 /// Graphics presets remain automatic even when a player edits input or the HUD.
-pub(crate) fn configured(tier: Tier, saved: Option<CrimsonLaunchOptions>) -> CrimsonLaunchOptions {
+pub(crate) fn configured(tier: Tier, saved: Option<CrimsonLaunchOptions>, frame_generation_limit: u8) -> CrimsonLaunchOptions {
     let mut result = tier_options(tier);
     if let Some(saved) = saved && let Some(tuning) = saved.tuning {
         result.borderless = saved.borderless;
         result.mouse_invert_y = saved.mouse_invert_y;
         result.tuning = Some(tuning);
+        if tier == Tier::High && let Some(high) = tuning.high_preset {
+            result.console = high.console;
+            result.frame_generation = high.frame_generation.clamp(1, frame_generation_limit.max(1));
+        }
         if !tuning.auto_limit {
             result.frame_rate_limit = saved.frame_rate_limit;
         }
@@ -448,10 +453,10 @@ pub(crate) fn validate_options(options: CrimsonLaunchOptions, max_frames: u8) ->
     if !(1..=max_frames).contains(&options.frame_generation) {
         return Err("This NVIDIA frame generation multiplier is unavailable on this GPU.".into());
     }
-    if options.console == CrimsonConsole::SeriesX && options.frame_generation > 1 {
-        return Err("NVIDIA frame generation requires Series S in Crimson.".into());
-    }
     let t = options.tuning.unwrap_or_default();
+    if t.high_preset.is_some_and(|high| !(1..=6).contains(&high.frame_generation)) {
+        return Err("Select a standard NVIDIA frame generation multiplier.".into());
+    }
     if t.hud > 2 || t.sharpen > 100 || t.shadow_lift > 100
         || !(10..=100).contains(&t.map_speed) || !(25..=300).contains(&t.mouse_speed) {
         return Err("Display or mouse setting out of range.".into());
@@ -463,7 +468,7 @@ pub(crate) fn validate_options(options: CrimsonLaunchOptions, max_frames: u8) ->
 }
 
 /// Uses the same settings for the preview, game launch and cache preparation.
-pub fn launch_game(stored: &Game, options: CrimsonLaunchOptions, current: &Status) -> Result<Game, String> {
+pub fn launch_game(stored: &Game, mode: Mode, options: CrimsonLaunchOptions, current: &Status) -> Result<Game, String> {
     let executable = validate_installation(stored, current)?;
     validate_options(options, current.frame_generation_limit)?;
     if options.frame_generation > 1 && !current.frame_generation_available {
@@ -478,6 +483,10 @@ pub fn launch_game(stored: &Game, options: CrimsonLaunchOptions, current: &Statu
     let tuning = options.tuning.unwrap_or_default();
     let mut overrides = vec![
         (FRAME_GEN, options.frame_generation.to_string()),
+        ("CRIMSON_HIGH_PRESET", flag(mode == Mode::High)),
+        ("CRIMSON_WINDOWS_SCHEDULER", flag(current.hardware.cpu_name.as_deref().is_some_and(
+            |name| name.split_ascii_whitespace().any(|word| word.eq_ignore_ascii_case("i9-13900K"))
+        ))),
         ("CRIMSON_PORTABLE_CONSOLE", match options.console {
             CrimsonConsole::SeriesS => "series-s".into(),
             CrimsonConsole::SeriesX => "series-x".into(),
@@ -680,12 +689,12 @@ mod tests {
         assert!(serde_json::to_value(options).unwrap().get("mouseLook").is_none());
         let mut t = crimsonrun_core::model::ClientTuning { hud: 2, ..Default::default() };
         options.tuning = Some(t);
-        let high = configured(Tier::High, Some(options));
+        let high = configured(Tier::High, Some(options), 6);
         assert_eq!(high.tuning, Some(t));
         assert_eq!(high.frame_rate_limit, 60);
         t.auto_limit = false;
         options.tuning = Some(t);
-        assert_eq!(configured(Tier::Medium, Some(options)).frame_rate_limit, 30);
+        assert_eq!(configured(Tier::Medium, Some(options), 6).frame_rate_limit, 30);
         options.tuning.as_mut().unwrap().map_speed = 9;
         assert!(validate_options(options, 1).is_err());
     }
@@ -705,6 +714,25 @@ mod tests {
     }
 
     #[test]
+    fn high_preset_remembers_its_console_and_multiplier_without_changing_other_presets() {
+        use crimsonrun_core::model::{ClientTuning, HighPreset};
+        let mut saved = tier_options(Tier::Medium);
+        for console in [CrimsonConsole::SeriesS, CrimsonConsole::SeriesX] {
+            for frame_generation in 1..=6 {
+                saved.tuning = Some(ClientTuning { high_preset: Some(HighPreset { console, frame_generation }), ..Default::default() });
+                let high = configured(Tier::High, Some(saved), 6);
+                assert_eq!(configured(Tier::High, Some(saved), 2).frame_generation, frame_generation.min(2));
+                assert_eq!((high.console, high.frame_generation, high.frame_rate_limit), (console, frame_generation, 60));
+                for tier in [Tier::Low, Tier::Medium] {
+                    let profile = configured(tier, Some(saved), 6);
+                    assert_eq!(profile.console, tier_options(tier).console);
+                    assert_eq!(profile.frame_generation, 1);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn validation_rejects_incompatible_generation_and_limits() {
         let mut options = preset_options(CrimsonConsole::SeriesS, 1);
         options.frame_rate_limit = 30;
@@ -715,7 +743,11 @@ mod tests {
         assert!(validate_options(options, 2).is_err());
         assert!(validate_options(options, 6).is_ok());
         options.console = CrimsonConsole::SeriesX;
-        assert!(validate_options(options, 6).is_err());
+        for multiplier in 2..=6 {
+            options.frame_generation = multiplier;
+            assert!(validate_options(options, 6).is_ok());
+            assert_eq!(validate_options(options, 2).is_ok(), multiplier == 2);
+        }
         options.frame_generation = 1;
         options.frame_rate_limit = 25;
         assert!(validate_options(options, 6).is_err());
@@ -794,7 +826,9 @@ mod tests {
         let (mode, offline) = current.prewarm_plan(&game, custom).unwrap();
         assert_eq!(mode, Mode::Custom);
         assert_eq!(offline, CrimsonLaunchOptions { frame_generation: 1, mfg_unlocker: false, ..saved });
-        let prepared = launch_game(&game, offline, &current).unwrap();
+        current.hardware.cpu_name = Some("13th Gen Intel(R) Core(TM) i9-13900K".into());
+        let prepared = launch_game(&game, mode, offline, &current).unwrap();
+        assert_eq!(portable_env(&prepared, "CRIMSON_WINDOWS_SCHEDULER").as_deref(), Some("1"));
         assert_eq!(portable_env(&prepared, FRAME_GEN).as_deref(), Some("1"));
         assert_eq!(game.crimson_launch_options, Some(saved));
         current.frame_generation_limit = 6;

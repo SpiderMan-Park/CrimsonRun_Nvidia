@@ -346,6 +346,20 @@ unsafe impl Send for Pending {}
 // SAFETY: as above.
 unsafe impl Sync for Pending {}
 
+/// The family and guest record key are shared by game-created and offline pipeline descriptions.
+pub(super) fn identity(shaders: &[Arc<Shader>], graphics: Option<&GraphicsState>) -> (u64, blake3::Hash) {
+    let mut hash = blake3::Hasher::new();
+    for shader in shaders {
+        hash.update(shader.stage.as_bytes());
+        hash.update(shader.hash.as_bytes());
+    }
+    let family = family_of(&hash);
+    if let Some(state) = graphics {
+        hash.update(state.describe().as_bytes());
+    }
+    (family, hash.finalize())
+}
+
 impl Pending {
     pub(crate) fn new(shaders: Vec<Arc<Shader>>, graphics: Option<Box<GraphicsState>>) -> Pending {
         Self::new_with(shaders, graphics, DeadRtPolicy::current())
@@ -356,13 +370,7 @@ impl Pending {
         graphics: Option<Box<GraphicsState>>,
         dead_rt: DeadRtPolicy,
     ) -> Pending {
-        let mut key = blake3::Hasher::new();
-        for s in &shaders {
-            key.update(s.stage.as_bytes());
-            key.update(s.hash.as_bytes());
-        }
-        let family = family_of(&key);
-        key.update(graphics.as_ref().map(|g| g.describe()).unwrap_or_default().as_bytes());
+        let (family, key) = identity(&shaders, graphics.as_deref());
         let scene_input = scene_input(&shaders);
         let screen = (graphics.as_ref().is_some_and(|g| g.screen_pass())
             && shaders.iter().all(|s| s.stage != "mesh"))
@@ -395,7 +403,7 @@ impl Pending {
             waited_ms: AtomicU64::new(0),
             wait_clock: Mutex::new(Waited::new()),
             made: OnceLock::new(),
-            key: key.finalize().to_hex()[..32].to_owned(),
+            key: key.to_hex()[..32].to_owned(),
             used: AtomicBool::new(false),
             maker: AtomicU64::new(0),
             waiters: AtomicU32::new(0),

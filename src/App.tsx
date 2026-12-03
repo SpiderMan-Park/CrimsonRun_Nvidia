@@ -50,7 +50,9 @@ export function App() {
     // The first time CrimsonRun opens: a welcome, once the launch animation has finished.
     if (!store.settings.welcomeSeen && selectedId() !== CRIMSON_HOME) {
       setTimeout(() => {
-        if (!dialog()) setDialog({ type: "welcome" });
+        if (!dialog() && !store.settings.welcomeSeen && selectedId() !== CRIMSON_HOME) {
+          setDialog({ type: "welcome" });
+        }
       }, store.settings.launchAnimation && !store.settings.reduceMotion ? SPLASH_DURATION_MS + 30 : 300);
     }
     // Started with the system: wait in the tray instead of opening.

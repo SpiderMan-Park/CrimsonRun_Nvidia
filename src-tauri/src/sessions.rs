@@ -210,7 +210,7 @@ fn prepare_crimson(
     progress.planned_mode = Some(mode);
     progress.planned_options = Some(options);
     report_startup(app, &game.id, progress);
-    let launch = crimson::launch_game(game, options, &status)?;
+    let launch = crimson::launch_game(game, mode, options, &status)?;
     state.runs().planned(
         run_id, mode, Some(options), status.adapter_name(), status.machine_key(),
         status.quality_identity,

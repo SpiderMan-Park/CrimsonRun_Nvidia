@@ -881,7 +881,7 @@ fn crimson_status(level: u8, tenths: u32, per: u32, budget: u64, used: u64, comm
     if level == 0 || tenths == 0 { return None; }
     let fps = f64::from(tenths) / 10.0;
     let mut line = format!("{fps:4.1} FPS   {:4.1} ms", 1000.0 / fps);
-    if per > 1 { line.push_str(&format!("   FG ×{per}")); }
+    if per > 1 { line.push_str(&format!("   FG ×{per}   ~{:.1} FPS", fps * f64::from(per))); }
     const GIB: u64 = 1 << 30;
     if level >= 2 && budget > 0 {
         line.push_str(&format!("   VRAM {:.1}/{:.1}G", used as f64 / GIB as f64, budget as f64 / GIB as f64));
@@ -916,7 +916,7 @@ fn crimson_line() -> Option<String> {
 fn single_readout_counts_rendered_frames_and_prioritizes_commit() {
     assert!(crimson_status(0, 600, 1, 1, 2, 100).is_none());
     let s = crimson_status(1, 250, 2, 1, 2, 100).unwrap();
-    assert!(s.contains("25.0 FPS") && s.contains("40.0 ms") && s.contains("FG ×2"));
+    assert!(s.contains("25.0 FPS") && s.contains("40.0 ms") && s.contains("FG ×2   ~50.0 FPS"));
     assert!(s.contains("内存告急") && !s.contains("显存紧张"));
 }
 

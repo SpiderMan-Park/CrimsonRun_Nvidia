@@ -1,6 +1,6 @@
 //! Local-only bridge from CrimsonRun to the integrated D3D12 runtime.
 //! Play and prewarm get the same settings. Neither path calls an SDK downloader.
-use std::{collections::BTreeMap, env, path::PathBuf, process::Command};
+use std::{collections::BTreeMap, env, path::{Path, PathBuf}, process::Command};
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
@@ -17,6 +17,7 @@ struct Defaults {
 #[derive(Clone, Copy, Debug)]
 struct Plan {
     tier: Tier,
+    series_s: bool,
     original: bool,
     fps: u8,
     frames: u8,
@@ -24,7 +25,11 @@ struct Plan {
 
 impl Plan {
     fn new(tier: Tier) -> Self {
-        Self { tier, original: false, fps: tier.render_limit(), frames: 1 }
+        Self { tier, series_s: tier == Tier::Low, original: false, fps: tier.render_limit(), frames: 1 }
+    }
+
+    fn console(&self) -> &'static str {
+        if self.series_s { "series-s" } else { "series-x" }
     }
 
     fn read() -> Result<Self> {
@@ -38,6 +43,10 @@ impl Plan {
             Ok(other) => anyhow::bail!("Unknown console {other}"),
             Err(_) => Self::new(probe()?),
         };
+        if on("CRIMSON_HIGH_PRESET") {
+            plan.tier = Tier::High;
+            plan.fps = Tier::High.render_limit();
+        }
         if let Ok(n) = env::var("CRIMSON_FRAME_GEN") {
             plan.frames = n.parse()?;
             ensure!((1..=6).contains(&plan.frames), "Invalid frame multiplier");
@@ -49,15 +58,20 @@ impl Plan {
         Ok(plan)
     }
 
-    fn settings(self, prewarm: bool) -> BTreeMap<String, String> {
-        let args = Defaults::parse_from(["crimson", "--dlss", "off", "--fg-type", "dlss"]);
-        let menu = [
-            ("VICTORY_MENU_CONSOLE".into(), self.tier.console().into()),
+    fn settings(self, streamline: Option<&Path>) -> BTreeMap<String, String> {
+        let streamline = streamline.filter(|_| self.frames > 1);
+        let dlss = if streamline.is_some() { "quality" } else { "off" };
+        let args = Defaults::parse_from(["crimson", "--dlss", dlss, "--fg-type", "dlss", "--no-framegen-ready"]);
+        let mut menu = vec![
+            ("VICTORY_MENU_CONSOLE".into(), self.console().into()),
             ("VICTORY_MENU_RES".into(), if self.original { "4k" } else { "1080to1440" }.into()),
             ("VICTORY_MENU_FPS".into(), if self.fps == 0 { "1000".into() } else { self.fps.to_string() }),
             ("VICTORY_MENU_RT".into(), "off".into()),
         ];
-        let (mut settings, _) = crate::play::settings(&args.play, &menu, None);
+        if streamline.is_some() {
+            menu.push(("VICTORY_MENU_FRAMEGEN".into(), self.frames.to_string()));
+        }
+        let (mut settings, _) = crate::play::settings(&args.play, &menu, streamline);
         let mut set = |k: &str, v: &str| { settings.insert(k.to_owned(), v.to_owned()); };
         if self.fps == 0 {
             set("VICTORY_FRAME_INTERVAL_MS", "0");
@@ -66,6 +80,9 @@ impl Plan {
         set("VICTORY_TEXTURE_QUALITY", match self.tier {
             Tier::Low => "half", Tier::Medium => "medium", Tier::High => "full",
         });
+        if self.tier == Tier::Low {
+            set("VICTORY_PAGE_BUFFERS", "3");
+        }
         if self.tier == Tier::Medium { set("VICTORY_NATIVE_SIZE", "1920x1080"); }
         // Let the shader compiler own the reflection / probe list. EXACT64=1
         // offers ordered LDS only to skipped kernels that exhaust the exact fast paths.
@@ -74,6 +91,11 @@ impl Plan {
         set("VICTORY_PRESSURE_RELATIVE", "1");
         set("VICTORY_SIM_MAX_STEP_MS", if env::var("CRIMSON_SIM_MAX_STEP_MS").as_deref() == Ok("0") { "0" } else { "100" });
         set("VICTORY_ALIAS_TARGETS", "0");
+        // Darner measured the i9-13900K with both policies. For this processor,
+        // let Windows place title workers across the performance and efficiency cores.
+        if on("CRIMSON_WINDOWS_SCHEDULER") {
+            set("VICTORY_TITLE_AFFINITY", "free");
+        }
         set("VICTORY_PIPELINE_WAIT_DEADLINE", "1");
         set("VICTORY_CRIMSON_CHILD", "1");
         set("VICTORY_FRAME_CHAIN", "0");
@@ -97,14 +119,8 @@ impl Plan {
         set("VICTORY_DUALSENSE", "0");
         set("VICTORY_GENERIC_PADS", "0");
         set("VICTORY_PIPELINE_BOOK", "1");
-        if self.frames > 1 && !prewarm {
-            set("VICTORY_FRAMEGEN", "1");
-            set("VICTORY_FRAMEGEN_X", &self.frames.to_string());
-            set("VICTORY_MENU_FRAMEGEN", &self.frames.to_string());
-            set("VICTORY_DLSS_MODE", "quality");
-            set("VICTORY_TEXTURE_ROOM_PERCENT", "80");
+        if streamline.is_some() {
             set("VICTORY_TEX_PARK_LESS_MB", "2300");
-            set("VICTORY_FRAMEGEN_ROOM_RESERVE", "1");
         }
         settings
     }
@@ -117,12 +133,6 @@ fn on(key: &str) -> bool {
 fn percent(name: &str, default: u16, lo: u16, hi: u16) -> f64 {
     env::var(name).ok().and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(default).clamp(lo, hi) as f64 / 100.0
-}
-
-fn warm_arguments(all: bool, workers: usize) -> Vec<String> {
-    let mut args = vec!["warm".into(), "--jobs".into(), workers.to_string()];
-    if !all { args.push("--used".into()); }
-    args
 }
 
 fn probe() -> Result<Tier> {
@@ -142,16 +152,12 @@ fn directory(key: &str, default: PathBuf) -> Result<PathBuf> {
 
 pub(crate) fn launch() -> Result<bool> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    let recommend = matches!(args.as_slice(), [opt] if opt == "--recommend");
     let prewarm = match args.as_slice() {
         [] => false,
         [opt] if opt == "play" => false,
         [opt] if opt == "--prewarm" || opt == "--prewarm-all" => true,
-        [opt] if opt == "--recommend" => {
-            let plan = Plan::read()?;
-            println!("{plan:?}");
-            for (name, value) in plan.settings(false) { println!("{name}={value}"); }
-            return Ok(true);
-        }
+        [_] if recommend => false,
         _ => return Ok(false),
     };
     if prewarm && env::var_os("CRIMSONRUN_PREWARM_HANDSHAKE").is_some() {
@@ -162,10 +168,17 @@ pub(crate) fn launch() -> Result<bool> {
     }
     let exe = env::current_exe()?;
     let folder = directory("CRIMSON_GAME_DIR", exe.parent().context("engine directory")?.into())?;
+    let plan = Plan::read()?;
+    let streamline = directory("CRIMSON_STREAMLINE_DIR", folder.join("crimson-nvidia-fg-runtime/Streamline"))?;
+    let fg_dir = (!prewarm && plan.frames > 1).then_some(streamline.as_path());
+    let mut settings = plan.settings(fg_dir);
+    if recommend {
+        println!("{plan:?}");
+        for (name, value) in settings { println!("{name}={value}"); }
+        return Ok(true);
+    }
     let title = folder.join("game_scarlett_master.exe");
     ensure!(title.is_file(), "Select a game folder containing game_scarlett_master.exe.");
-    let plan = Plan::read()?;
-    ensure!(plan.frames == 1 || plan.tier == Tier::Low, "Frame generation requires Series S with the bundled runtime.");
     let local = PathBuf::from(env::var_os("LOCALAPPDATA").context("Local AppData")?);
     let home = directory("CRIMSON_HOME", local.join("crimson"))?;
     let cache = directory("CRIMSON_CACHE_DIR", home.join("fusion/cache"))?;
@@ -173,16 +186,16 @@ pub(crate) fn launch() -> Result<bool> {
     if !prewarm {
         std::fs::create_dir_all(&data).with_context(|| format!("Cannot create {}", data.display()))?;
     }
-    let mut settings = plan.settings(prewarm);
     let flag = |v| if v { "1" } else { "0" }.to_string();
     settings.insert("VICTORY_FULLSCREEN".into(), flag(on("CRIMSON_BORDERLESS")));
     settings.insert("VICTORY_MOUSE_INVERT_Y".into(), flag(on("CRIMSON_MOUSE_INVERT_Y")));
-    let streamline = directory("CRIMSON_STREAMLINE_DIR", folder.join("crimson-nvidia-fg-runtime/Streamline"))?;
-    if !prewarm && plan.frames > 1 {
-        ensure!(streamline.join("sl.interposer.dll").is_file(), "Local Streamline files missing.");
+    if let Some(dir) = fg_dir {
+        for dll in ["sl.interposer.dll", "sl.dlss.dll", "nvngx_dlss.dll", "sl.dlss_g.dll", "nvngx_dlssg.dll"] {
+            ensure!(dir.join(dll).is_file(), "Missing local Streamline file: {dll}");
+        }
     }
     println!("Crimson fusion | {:?} | {} | textures {} | {} FPS cap | FG {}", plan.tier,
-        plan.tier.console(), settings["VICTORY_TEXTURE_QUALITY"], plan.fps, if prewarm { 1 } else { plan.frames });
+        plan.console(), settings["VICTORY_TEXTURE_QUALITY"], plan.fps, if prewarm { 1 } else { plan.frames });
     let child = || {
         let mut cmd = Command::new(&exe);
         // Do not inherit old game presets, mod loaders or shared cache switches.
@@ -200,29 +213,18 @@ pub(crate) fn launch() -> Result<bool> {
         for (src, dest) in [("CRIMSON_KEYS","VICTORY_KEYS"), ("CRIMSON_KEYS_FILE","VICTORY_KEYS_FILE"), ("CRIMSON_CAPTURE","VICTORY_CAPTURE")] {
             if let Some(value) = env::var_os(src) { cmd.env(dest, value); }
         }
-        if !prewarm && plan.frames > 1 {
-            cmd.env("VICTORY_STREAMLINE_DIR", &streamline);
-        }
         cmd
     };
     if prewarm {
-        let jobs = crimson_profiles::preparation_workers(false);
-        let status = child().arg("shaders").arg(folder.join("shaders.rpf"))
-            .args(["--jobs", &jobs.to_string()]).status()?;
-        ensure!(status.success(), "Shader preparation ended with {status}");
-        let jobs = crimson_profiles::preparation_workers(true);
         let all = args.first().is_some_and(|a| a == "--prewarm-all");
-        println!("Crimson pipeline scope: {}", if all { "all known" } else { "previously used" });
-        let book = cache.join("pipelines/known-pipelines.bin");
-        if !book.metadata().is_ok_and(|m| m.len() > 0) {
-            println!("Crimson: no pipeline records yet. Play once and repeat preparation.");
-            return Ok(true);
-        }
-        let status = child().args(warm_arguments(all, jobs as usize)).status()?;
-        ensure!(status.success(), "Pipeline preparation ended with {status}");
+        let archive = folder.join("shaders.rpf");
+        ensure!(archive.is_file(), "Missing shader archive: {}", archive.display());
+        let status = child().arg("preload").arg(if all { "--all" } else { "--used" })
+            .arg(&archive).status()?;
+        ensure!(status.success(), "Graphics preparation ended with {status}");
     } else {
         let mut cmd = child();
-        cmd.arg("run").arg(&title).args(["--execute", "--console", plan.tier.console()]);
+        cmd.arg("run").arg(&title).args(["--execute", "--console", plan.console()]);
         let status = session_log::run(&mut cmd, &home, &[&folder, &cache, &data, &home])?;
         ensure!(status.success(), "Crimson ended with {status}");
     }
@@ -237,8 +239,8 @@ mod tests {
     fn engine_receives_three_distinct_plans_for_play_and_prewarm() {
         for (tier, texture) in [(Tier::Low, "half"), (Tier::Medium, "medium"), (Tier::High, "full")] {
             let plan = Plan::new(tier);
-            let s = plan.settings(false);
-            assert_eq!(s, plan.settings(true));
+            let s = plan.settings(Some(Path::new("Streamline")));
+            assert_eq!(s, plan.settings(None));
             assert_eq!(s["VICTORY_EXACT64"], "1");
             assert_eq!(s["VICTORY_PRESSURE_RELATIVE"], "1");
             assert_eq!(s["VICTORY_TEXTURE_QUALITY"], texture);
@@ -248,12 +250,13 @@ mod tests {
             assert_eq!(s["VICTORY_ALIAS_TARGETS"], "0");
             assert_eq!(s.contains_key("VICTORY_NATIVE_SIZE"), tier == Tier::Medium);
             assert_eq!(s.contains_key("VICTORY_RENDER_1080P"), tier != Tier::Low);
+            assert_eq!(s.get("VICTORY_PAGE_BUFFERS").map(String::as_str), (tier == Tier::Low).then_some("3"));
             assert!(!s.contains_key("VICTORY_FRAMEGEN"));
         }
     }
     #[test]
     fn mouse_look_is_fixed_and_hardware_pads_are_excluded() {
-        let settings = Plan::new(Tier::Low).settings(false);
+        let settings = Plan::new(Tier::Low).settings(None);
         for key in ["VICTORY_NATIVE_MOUSE", "VICTORY_MOUSE_CAPTURE", "VICTORY_MNK"] {
             assert_eq!(settings[key], "1");
         }
@@ -261,11 +264,9 @@ mod tests {
         assert_eq!(settings["VICTORY_HUD_SIDE"], "right");
     }
     #[test]
-    fn full_warm_keeps_progress_and_native_60_uses_a_real_frame_interval() {
-        assert_eq!(warm_arguments(true, 2), ["warm", "--jobs", "2"]);
-        assert_eq!(warm_arguments(false, 2), ["warm", "--jobs", "2", "--used"]);
+    fn native_60_uses_a_real_frame_interval() {
         let plan = Plan { fps: 60, ..Plan::new(Tier::Low) };
-        let settings = plan.settings(false);
+        let settings = plan.settings(None);
         assert_eq!(settings["VICTORY_FRAME_INTERVAL_US"], "16667");
         assert!(!settings.contains_key("VICTORY_FRAMEGEN"));
     }
@@ -273,18 +274,31 @@ mod tests {
     fn launcher_caps_use_the_runtime_frame_clock() {
         for (fps, us) in [(30, "33333"), (40, "25000"), (60, "16667")] {
             let plan = Plan { fps, ..Plan::new(Tier::Low) };
-            let settings = plan.settings(false);
+            let settings = plan.settings(None);
             assert_eq!(settings["VICTORY_FRAME_INTERVAL_US"], us);
             assert!(!settings.contains_key("VICTORY_FRAME_INTERVAL_MS"));
         }
         let plan = Plan { fps: 0, ..Plan::new(Tier::Low) };
-        assert_eq!(plan.settings(false)["VICTORY_FRAME_INTERVAL_MS"], "0");
+        assert_eq!(plan.settings(None)["VICTORY_FRAME_INTERVAL_MS"], "0");
     }
 
     #[test]
-    fn prewarm_never_loads_frame_generation() {
-        let plan = Plan { frames: 2, ..Plan::new(Tier::Low) };
-        assert_eq!(plan.settings(false)["VICTORY_FRAMEGEN_X"], "2");
-        assert!(!plan.settings(true).contains_key("VICTORY_FRAMEGEN"));
+    fn high_generation_uses_the_local_dlss_runtime_on_either_console_only_during_play() {
+        for series_s in [false, true] {
+            for frames in 2..=6 {
+                let plan = Plan { series_s, frames, ..Plan::new(Tier::High) };
+                let live = plan.settings(Some(Path::new("bundled")));
+                assert_eq!(live["VICTORY_MENU_CONSOLE"], plan.console());
+                assert_eq!(live["VICTORY_TEXTURE_QUALITY"], "full");
+                assert_eq!(live["VICTORY_DLSS"], "1");
+                assert_eq!(live["VICTORY_DLSS_MODE"], "quality");
+                assert_eq!(live["VICTORY_FRAMEGEN_X"], frames.to_string());
+                assert_eq!(live["VICTORY_STREAMLINE_DIR"], "bundled");
+                let offline = plan.settings(None);
+                assert!(!offline.contains_key("VICTORY_FRAMEGEN"));
+                assert!(!offline.contains_key("VICTORY_DLSS"));
+                assert_eq!(offline["VICTORY_TEXTURE_QUALITY"], "full");
+            }
+        }
     }
 }

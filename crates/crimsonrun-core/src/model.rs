@@ -123,13 +123,22 @@ pub struct ClientTuning {
     pub map_speed: u8,
     pub mouse_speed: u16,
     pub auto_limit: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub high_preset: Option<HighPreset>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HighPreset {
+    pub console: CrimsonConsole,
+    pub frame_generation: u8,
 }
 
 impl Default for ClientTuning {
     fn default() -> Self {
         Self {
             hud: 1, sharpen: 0, shadow_lift: 0, vehicle_center: false,
-            map_speed: 50, mouse_speed: 100, auto_limit: true,
+            map_speed: 50, mouse_speed: 100, auto_limit: true, high_preset: None,
         }
     }
 }

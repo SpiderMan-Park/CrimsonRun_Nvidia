@@ -5,6 +5,9 @@
 
 pub mod prompts;
 pub mod sgd5;
+mod cityhash;
+pub mod pipelines;
+pub mod shaderpack;
 
 /// A specific build of the title executable we know how to run.
 #[derive(Debug, Clone, Copy)]

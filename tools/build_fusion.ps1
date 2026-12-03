@@ -43,7 +43,11 @@ try {
     Get-FileHash -Algorithm SHA256 -LiteralPath target/release/crimsonrun.exe
 } finally {
     foreach ($name in $old.Keys) {
-        [Environment]::SetEnvironmentVariable($name, $old[$name], 'Process')
+        if ($null -eq $old[$name]) {
+            Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+        } else {
+            [Environment]::SetEnvironmentVariable($name, $old[$name], 'Process')
+        }
     }
     Pop-Location
 }
